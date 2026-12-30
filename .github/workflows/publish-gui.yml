@@ -97,8 +97,8 @@ jobs:
           sed -i vrc-get-gui/bundle/alcom.spec -e "/^Version:/c\Version:        ${GUI_VERSION//-/\~}"
 
           case "$GITHUB_REF_NAME" in
-            master | master-* )
-              echo "head is master or master-*"
+            master | master-* | hotfix-* )
+              echo "head is master, master-*, or hotfix-*"
               ;;
             * )
               if [ "$DRY_RUN" = "true" ]; then
@@ -261,8 +261,23 @@ jobs:
           mv assets/ALCOM-${GUI_VERSION}-x86_64.exe target/x86_64-pc-windows-msvc/release/ALCOM.exe
           mv assets/ALCOM-${GUI_VERSION}-aarch64.exe target/aarch64-pc-windows-msvc/release/ALCOM.exe
 
+      # Inno Setup embeds the signature of the uninstaller, and the uninstaller is also run
+      # as a temporary file by the installer, so it must be signed for Smart App Control.
+      - name: Generate uninstaller to sign (Windows)
+        run: cargo xtask bundle-alcom --target universal-pc-windows-msvc --release --bundles setup-exe-uninstaller
+
+      - name: Sign uninstaller (Windows)
+        uses: ./.github/actions/sign-windows
+        with:
+          artifact-name: alcom-uninstaller-unsigned
+          path: target/universal-pc-windows-msvc/release/bundle/setup/alcom-uninstaller.e64
+
+          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signing-policy-slug: ${{ case(inputs.dry-run, 'test-signing', 'release-signing') }}
+          version: ${{ needs.pre-build.outputs.gui-version }}
+
       - name: Bundle Setup exe (Windows)
-        run: cargo xtask bundle-alcom --target universal-pc-windows-msvc --release --bundles setup-exe
+        run: cargo xtask bundle-alcom --target universal-pc-windows-msvc --release --bundles setup-exe --signed-uninstaller
 
       - name: Sign Setup exe (Windows)
         uses: ./.github/actions/sign-windows
@@ -274,9 +289,6 @@ jobs:
           signing-policy-slug: ${{ case(inputs.dry-run, 'test-signing', 'release-signing') }}
           version: ${{ needs.pre-build.outputs.gui-version }}
 
-      - name: Bundle ALCOM Installer
-        run: cargo xtask bundle-alcom --target universal-pc-windows-msvc --release --bundles setup-exe-zip,exe-updater
-
       - name: Move artifacts
         if: ${{ !cancelled() }}
         shell: bash
@@ -284,8 +296,6 @@ jobs:
           mkdir artifacts
           base="target/universal-pc-windows-msvc/release"
           mv "$base/bundle/setup/alcom-setup.exe" "artifacts/ALCOM-${GUI_VERSION}-setup.exe"
-          mv "$base/bundle/setup/alcom-setup.exe.zip" "artifacts/ALCOM-${GUI_VERSION}-setup.exe.zip"
-          mv "$base/bundle/setup/alcom-updater.exe" "artifacts/ALCOM-${GUI_VERSION}-updater.exe"
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -303,7 +313,8 @@ jobs:
         include:
           - name: universal-macos-all
             triple: universal-apple-darwin
-            on: macos-26
+            # macOS arm64 runners are often unavailable due to capacity shortage (Dec 2026); move back to arm64 once resolved
+            on: macos-26-intel
             setup: |
               rustup target add aarch64-apple-darwin
               rustup target add x86_64-apple-darwin
@@ -392,6 +403,7 @@ jobs:
               
               sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
             rustflags: "-C link-arg=-fuse-ld=lld"
+            alcom-build-options: --libxml2-deb-package --libxml2-rpm-package --libxml2-bundled
             dist-path: |
               bundle/appimage/ALCOM_${GUI_VERSION}_x86_64.AppImage:alcom-${GUI_VERSION}-x86_64.AppImage
               bundle/appimage/ALCOM_${GUI_VERSION}_x86_64.AppImage.tar.gz:alcom-${GUI_VERSION}-x86_64.AppImage.tar.gz
@@ -404,7 +416,11 @@ jobs:
               ld.lld --version
               
               sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+              # the bundled libxml2 is for x86_64 Unity running with an emulator
+              sudo apt-get install -y gcc-x86-64-linux-gnu libc6-dev-amd64-cross
             rustflags: "-C link-arg=-fuse-ld=lld"
+            # rpm has no multiarch so x86_64 libxml2 cannot be installed with rpm on aarch64
+            alcom-build-options: --libxml2-deb-package --libxml2-bundled
             dist-path: |
               bundle/appimage/ALCOM_${GUI_VERSION}_aarch64.AppImage:alcom-${GUI_VERSION}-aarch64.AppImage
               bundle/appimage/ALCOM_${GUI_VERSION}_aarch64.AppImage.tar.gz:alcom-${GUI_VERSION}-aarch64.AppImage.tar.gz
@@ -502,7 +518,7 @@ jobs:
         run: mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
       - name: build source rpm package
         run: |
-          git archive --format=tar --prefix=vrc-get-gui-v$PKG_VERSION/ $(git write-tree) | gzip > ~/rpmbuild/SOURCES/gui-v$PKG_VERSION.tar.gz
+          git archive --format=tar --prefix=vrc-get-gui-v$PKG_VERSION/ HEAD | gzip > ~/rpmbuild/SOURCES/gui-v$PKG_VERSION.tar.gz
           eval "rpmbuild -bs vrc-get-gui/bundle/alcom.spec $RPMBUILD_OPTS"
       - name: build rpm package
         run: eval "mock -v -r '$(ls -1 /etc/mock{/eol,}/$MOCK_ENV.cfg 2>/dev/null)' --enable-network $RPMBUILD_OPTS rebuild ~/rpmbuild/SRPMS/alcom-${PKG_VERSION//-/\~}-1*.src.rpm"
@@ -539,9 +555,9 @@ jobs:
             install_rust: true
             install_nodejs: true
 
-          # Debian uses mirror from debian-archive.trafficmanager.net which is managed by microsoft on azure
+          # archive.ubuntu.com is sometimes very slow from GitHub Actions, so use the mirror on azure.
           - pbuilder-distribution: jammy
-            mirror: http://archive.ubuntu.com/ubuntu/
+            mirror: http://azure.archive.ubuntu.com/ubuntu/
             apt-components: main universe
             apt-with-updates: true
             keyring: /usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -569,8 +585,7 @@ jobs:
       PBUILDER_KEYRING: ${{ matrix.keyring }}
       PBUILDER_COMPONENTS: ${{ matrix.apt-components }}
       PBUILDER_OTHERMIRROR: ${{ case(matrix.apt-with-updates, format('deb {0} {1}-updates {2}', matrix.mirror, matrix.pbuilder-distribution, matrix.apt-components), '') }}
-      INSTALL_RUST: ${{ case(matrix.install_rust, '1', '0') }}
-      INSTALL_NODEJS: ${{ case(matrix.install_nodejs, '1', '0') }}
+      DEB_PROFILES: pkg.alcom.libxml2-bundled${{ case(matrix.install_rust, ',pkg.alcom.install-rust', '') }}${{ case(matrix.install_nodejs, ',pkg.alcom.install-nodejs', '') }}
 
       PKG_VERSION: ${{ needs.pre-build.outputs.gui-version }}
     steps:
@@ -584,7 +599,6 @@ jobs:
       - name: prepare deb build environment
         working-directory: vrc-get
         run: |
-          ( mkdir debian && cd debian && ln -s ../vrc-get-gui/bundle/debian/* . )
           sudo pbuilder create \
             --architecture "$TARGET_ARCH" \
             --keyring "$PBUILDER_KEYRING" \
@@ -596,11 +610,17 @@ jobs:
         working-directory: vrc-get
         run: |
           git archive --format=tar HEAD | xz > ../alcom_${PKG_VERSION//-/\~}.orig.tar.xz
+          # build from the archive since export-subst makes it differ from the working tree
+          mkdir ../alcom-${PKG_VERSION//-/\~}
+          tar -xJf ../alcom_${PKG_VERSION//-/\~}.orig.tar.xz -C ../alcom-${PKG_VERSION//-/\~}
+          cd ../alcom-${PKG_VERSION//-/\~}
+          ( mkdir debian && cd debian && ln -s ../vrc-get-gui/bundle/debian/* . )
           dpkg-buildpackage -d -S
       - name: build deb package
         working-directory: vrc-get
         run: |
-          sudo --preserve-env=INSTALL_RUST,INSTALL_NODEJS pbuilder build --use-network yes ../alcom_${PKG_VERSION//-/\~}-1.dsc
+          # the bundled libxml2 is always built for amd64, and the profile enables it for other architectures
+          sudo pbuilder build --use-network yes --profiles "$DEB_PROFILES" ../alcom_${PKG_VERSION//-/\~}-1.dsc
       - name: copy built binaries
         run: |
           mkdir -p artifacts
@@ -696,15 +716,17 @@ jobs:
           path: changelog
 
       - name: Push tag
+        env:
+          BRANCH: ${{ github.ref_name }}
         run: |-
           # set tag and publish current version
           git tag "gui-v$GUI_VERSION"
           git push --tags
           # create master and push
-          git switch -c master
-          git fetch origin master --depth=1
+          git switch -c "$BRANCH"
+          git fetch origin "$BRANCH" --depth=1
           git log --all --graph
-          git push -u origin master
+          git push -u origin "$BRANCH"
           sleep 1
 
       - name: create release

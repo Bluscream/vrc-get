@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import type { TauriVersion } from "@/lib/bindings";
 
 function comparePrereleaseSegment(a: string, b: string) {
@@ -137,6 +146,21 @@ export function parseUnityVersion(version: string): UnityVersion | null {
 		increment: Number.parseInt(match[5] || "1", 10),
 		chinaIncrement: match[6] ? Number.parseInt(match[6], 10) : null,
 	};
+}
+
+/**
+ * Returns the release stream name of the unity version used in messages.
+ * e.g. "2022" for 2022.3.22f1 and "6.0" for 6000.0.58f2
+ */
+export function unityMajorName(version: string): string {
+	const parsed = parseUnityVersion(version);
+	if (parsed == null) return version;
+	// Since Unity 6, minor version is a separate release stream.
+	if (parsed.major >= 6000)
+		return parsed.major % 1000 === 0
+			? `${parsed.major / 1000}.${parsed.minor}`
+			: `${parsed.major}.${parsed.minor}`;
+	return `${parsed.major}`;
 }
 
 function compareUnityChannel(

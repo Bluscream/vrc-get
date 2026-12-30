@@ -1,9 +1,19 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 mod copy_recursive;
 mod crlf_json_formatter;
 mod deup_deserializer;
 mod extract_zip;
 mod save_controller;
 mod sha256_async_write;
+mod traverse_assets;
 
 use crate::io;
 use crate::io::{DirEntry, IoTrait};
@@ -12,7 +22,8 @@ pub(crate) use copy_recursive::copy_recursive;
 pub(crate) use crlf_json_formatter::to_vec_pretty_os_eol;
 pub(crate) use deup_deserializer::DedupForwarder;
 use either::Either;
-pub use extract_zip::{extract_zip, extract_zip_with_progress};
+pub use extract_zip::ExtractProgress;
+pub(crate) use extract_zip::{extract_zip, extract_zip_with_progress};
 use futures::prelude::*;
 use futures::stream::FuturesUnordered;
 use pin_project_lite::pin_project;
@@ -25,6 +36,9 @@ use std::error::Error;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
+pub(crate) use traverse_assets::Guid;
+pub(crate) use traverse_assets::find_assets;
+pub(crate) use traverse_assets::try_parse_meta;
 
 pub(crate) trait PathBufExt {
     fn joined(self, into: impl AsRef<Path>) -> Self;
@@ -324,6 +338,14 @@ where
     T: serde::de::DeserializeOwned + Default,
 {
     try_load_json(io, path).await.map(|x| x.unwrap_or_default())
+}
+
+#[allow(dead_code)]
+pub(crate) fn normalize_path_str(input: &str) -> String {
+    normalize_path(Path::new(input))
+        .into_os_string()
+        .into_string()
+        .unwrap()
 }
 
 pub(crate) fn normalize_path(input: &Path) -> PathBuf {

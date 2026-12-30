@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::environment::repo_source::RepoSource;
 use crate::environment::{
     CURATED_URL_STR, LOCAL_CURATED_PATH, LOCAL_OFFICIAL_PATH, OFFICIAL_URL_STR, Settings,
@@ -10,10 +19,10 @@ use crate::utils::{parse_json_file, read_to_end, to_vec_pretty_os_eol, try_load_
 use crate::{UserRepoSetting, io};
 use futures::future::join_all;
 use indexmap::IndexMap;
-use lazy_static::lazy_static;
 use log::{error, warn};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 use url::Url;
 
 #[derive(Debug, Clone)]
@@ -93,11 +102,12 @@ impl RepoHolder {
         settings: &Settings,
         io: &DefaultEnvironmentIo,
         http: Option<&impl HttpClient>,
+        refetch_filter: impl Fn(&LocalCachedRepository) -> bool + Sync,
     ) -> io::Result<Self> {
         let mut repo_cache = Self::load_cache(settings, io).await?;
 
         if let Some(http) = http {
-            repo_cache.update_cache(io, http).await;
+            repo_cache.update_cache(io, http, refetch_filter).await;
         }
 
         Ok(repo_cache)
@@ -123,11 +133,10 @@ impl RepoHolder {
     }
 
     fn get_predefined_repos(settings: &Settings) -> Vec<RepoSource<'static>> {
-        lazy_static! {
-            static ref EMPTY_HEADERS: IndexMap<Box<str>, Box<str>> = IndexMap::new();
-            static ref OFFICIAL_URL: Url = Url::parse(OFFICIAL_URL_STR).unwrap();
-            static ref CURATED_URL: Url = Url::parse(CURATED_URL_STR).unwrap();
-        }
+        static EMPTY_HEADERS: LazyLock<IndexMap<Box<str>, Box<str>>> = LazyLock::new(IndexMap::new);
+        static OFFICIAL_URL: LazyLock<Url> =
+            LazyLock::new(|| Url::parse(OFFICIAL_URL_STR).unwrap());
+        static CURATED_URL: LazyLock<Url> = LazyLock::new(|| Url::parse(CURATED_URL_STR).unwrap());
 
         let mut repositories = Vec::with_capacity(2);
 
@@ -210,15 +219,25 @@ impl RepoHolder {
         }
     }
 
+    /// Fetches remote repositories and updates the cache.
+    ///
+    /// Remote repositories with cache are fetched only if `refetch_filter` returns true for the cache.
     pub(crate) async fn update_cache(
         &mut self,
         io: &DefaultEnvironmentIo,
         client: &impl HttpClient,
+        refetch_filter: impl Fn(&LocalCachedRepository) -> bool + Sync,
     ) {
         let start = std::time::Instant::now();
         let result = futures::future::join_all(self.cached_repos_new.iter_mut().map(
             async |(path, repository)| {
                 if let Some(info) = repository.remote_download_info() {
+                    if let Repository::Loaded(cached) = &*repository
+                        && !refetch_filter(cached)
+                    {
+                        log::info!("skipping fetching cached repo as requested '{}'", info.url);
+                        return None;
+                    }
                     log::debug!("downloading remote repo '{}'", info.url);
                     match RemoteRepository::download_with_etag(
                         client,
@@ -266,36 +285,44 @@ impl RepoHolder {
                             log::debug!("already up to date, using cached '{}'", info.url)
                         }
                         // error handling later
-                        Err(e) => return Err((info.url.clone(), e)),
+                        Err(e) => return Some(Err((info.url.clone(), e))),
                     }
 
-                    Ok(true)
+                    Some(Ok(()))
                 } else {
-                    // */
-                    Ok(false)
+                    None
                 }
             },
         ))
         .await;
+        // skipped and non-remote repositories are treated as if they don't exist for error handling
+        let result = result.into_iter().flatten().collect();
 
         log::debug!("updating repo from remote took {:?}", start.elapsed());
 
         handle_error(result);
 
-        fn handle_error(result: Vec<Result<bool, (Url, io::Error)>>) {
+        fn handle_error(result: Vec<Result<(), (Url, io::Error)>>) {
             // We want to workaround 'Connection Refused' spam on offline environment,
             // so if all repositories reported error,
-            // we report single "Unable to connect to any servers".
+            // we report single error and details as warnings.
 
             if result.is_empty() || result.iter().any(|x| x.is_ok()) {
                 // some succeeded, so normal error handling
                 return log_error(result);
             }
 
-            error!("fetching remote repo: Unable to download from servers");
+            for (url, error) in result.iter().filter_map(|x| x.as_ref().err()) {
+                log::warn!("fetching remote repo '{url}': {error}");
+            }
+
+            error!(
+                "fetching remote repo: Unable to download any of the {} remote repositories. Please check your internet connection.",
+                result.len()
+            );
         }
 
-        fn log_error(result: Vec<Result<bool, (Url, io::Error)>>) {
+        fn log_error(result: Vec<Result<(), (Url, io::Error)>>) {
             for result in result {
                 if let Some((url, error)) = result.err() {
                     error!("fetching remote repo '{url}': {error}");

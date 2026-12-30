@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import type React from "react";
 import { useState } from "react";
 import { tc } from "@/lib/i18n";
@@ -98,7 +107,7 @@ export function UnityArgumentsSettings({
 					</table>
 				) : (
 					<div>
-						{tc("projects:dialog:empty command line arguments")}
+						{tc("projects:empty command line arguments")}
 						<Button
 							className={"m-2"}
 							onClick={() => reorderableListContext.add("")}

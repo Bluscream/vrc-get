@@ -1,8 +1,18 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 // noinspection ExceptionCaughtLocallyJS
 
 import {
 	queryOptions,
 	useMutation,
+	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -15,15 +25,7 @@ import {
 	RefreshCw,
 } from "lucide-react";
 import type React from "react";
-import {
-	memo,
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyChangesMutation } from "@/app/_main/projects/manage/-use-package-change";
 import { Route } from "@/app/_main/projects/manage/index";
 import { ExternalLink } from "@/components/ExternalLink";
@@ -64,7 +66,8 @@ import { isFindKey, useDocumentEvent } from "@/lib/events";
 import { usePackageUpdateInProgress } from "@/lib/global-events";
 import { tc, tt } from "@/lib/i18n";
 import { toastThrownError } from "@/lib/toast";
-import { toVersionString } from "@/lib/version";
+import { cn } from "@/lib/utils";
+import { compareVersion, toVersionString } from "@/lib/version";
 import type {
 	PackageLatestInfo,
 	PackageRowInfo,
@@ -90,6 +93,12 @@ export const PackageListCard = memo(function PackageListCard({
 	repositoriesInfo: TauriRepositoriesInfo | undefined;
 	onRefresh: () => void;
 }) {
+	const guiAnimation = useQuery({
+		queryKey: ["environmentGuiAnimation"],
+		queryFn: commands.environmentGuiAnimation,
+		initialData: true,
+	}).data;
+
 	const [search, setSearch] = useState("");
 	const [bulkUpdatePackageIdsRaw, setBulkUpdatePackageIds] = useState<string[]>(
 		[],
@@ -234,25 +243,37 @@ export const PackageListCard = memo(function PackageListCard({
 		[hiddenPackages, packageRowsData, filteredPackageIds, showHiddenPackages],
 	);
 
-	// Fix scroll position when bulk update card visibility is changed
 	const scrollTableOuterRef = useRef<HTMLDivElement>(null);
 	const scrollTableScrollAreaRef = useRef<HTMLDivElement>(null);
-	// TODO: Is this a good way to get BoundingClientRect before dom update?
-	const preRenderOuterTop =
-		scrollTableOuterRef.current?.getBoundingClientRect()?.top;
-	useLayoutEffect(() => {
-		if (preRenderOuterTop == null) return;
-		if (scrollTableOuterRef.current == null) return;
-		if (scrollTableScrollAreaRef.current == null) return;
-		const postRenderOuterTop =
-			scrollTableOuterRef.current.getBoundingClientRect()?.top;
-		const heightDiff = postRenderOuterTop - preRenderOuterTop;
-		if (heightDiff === 0) return;
-		scrollTableScrollAreaRef.current.scrollBy({
-			top: heightDiff,
-			behavior: "instant",
+	const bulkUpdateCardRef = useRef<HTMLDivElement>(null);
+	const prevTableTopRef = useRef(0);
+
+	// Compensate scroll position as BulkUpdateCard animates in/out so
+	// visible rows don't shift under the cursor. Sub-pixel remainder is
+	// carried across frames to prevent rounding drift in integer scrollBy.
+	useEffect(() => {
+		const cardEl = bulkUpdateCardRef.current;
+		const tableOuter = scrollTableOuterRef.current;
+		if (!cardEl || !tableOuter) return;
+		prevTableTopRef.current = tableOuter.getBoundingClientRect().top;
+		let remainder = 0;
+		const observer = new ResizeObserver(() => {
+			const top = tableOuter.getBoundingClientRect().top;
+			const delta = top - prevTableTopRef.current;
+			prevTableTopRef.current = top;
+			if (delta === 0) return;
+			const viewport = scrollTableScrollAreaRef.current;
+			if (!viewport) return;
+			const raw = delta + remainder;
+			const px = Math.round(raw);
+			remainder = raw - px;
+			if (px !== 0) {
+				viewport.scrollBy({ top: px, behavior: "instant" });
+			}
 		});
-	});
+		observer.observe(cardEl);
+		return () => observer.disconnect();
+	}, []);
 
 	const dialogForState: React.ReactNode = null;
 
@@ -265,7 +286,7 @@ export const PackageListCard = memo(function PackageListCard({
 
 	return (
 		<Card className="grow shrink flex shadow-none w-full">
-			<CardContent className="w-full p-2 flex flex-col gap-2 compact:p-1 compact:gap-1.5">
+			<CardContent className="w-full p-2 flex flex-col compact:p-1">
 				<ManagePackagesHeading
 					packageRowsData={packageRowsData}
 					hiddenUserRepositories={hiddenUserRepositories}
@@ -279,9 +300,14 @@ export const PackageListCard = memo(function PackageListCard({
 					bulkUpdatePackageIds={bulkUpdatePackageIds}
 					packageRowsData={packageRowsData}
 					cancel={() => setBulkUpdatePackageIds([])}
+					showPrereleasePackages={
+						repositoriesInfo?.show_prerelease_packages ?? false
+					}
+					guiAnimation={guiAnimation}
+					containerRef={bulkUpdateCardRef}
 				/>
 				<ScrollableCardTable
-					className={"h-full rounded-md"}
+					className={"mt-2 compact:mt-1.5 h-full rounded-md"}
 					ref={scrollTableOuterRef}
 					viewportRef={scrollTableScrollAreaRef}
 				>
@@ -436,6 +462,21 @@ function ManagePackagesHeading({
 	const { projectPath } = Route.useSearch();
 	const packageChange = useMutation(applyChangesMutation(projectPath));
 
+	// Hidden repositories may not be fetched, so when some repository is shown,
+	// we reload packages after closing the filter menu to fetch them.
+	const hiddenRepositoriesOnOpen = useRef<Set<string>>(new Set());
+	const onPackageFilterOpenChange = (open: boolean) => {
+		if (open) {
+			hiddenRepositoriesOnOpen.current = hiddenUserRepositories;
+		} else if (
+			[...hiddenRepositoriesOnOpen.current].some(
+				(id) => !hiddenUserRepositories.has(id),
+			)
+		) {
+			void queryClient.invalidateQueries({ queryKey: ["environmentPackages"] });
+		}
+	};
+
 	const setShowPrereleasePackages = useMutation({
 		mutationFn: async (shown: boolean) => {
 			await commands.environmentSetShowPrereleasePackages(shown);
@@ -448,7 +489,7 @@ function ManagePackagesHeading({
 			if (data !== undefined) {
 				queryClient.setQueryData(environmentRepositoriesInfo.queryKey, {
 					...data,
-					hide_local_user_packages: shown,
+					show_prerelease_packages: shown,
 				});
 			}
 			return data;
@@ -463,8 +504,9 @@ function ManagePackagesHeading({
 		},
 	});
 
-	const onUpgradeAllRequest = (stable: boolean) => {
-		const latestKey = stable ? "stableLatest" : "latest";
+	const onUpgradeAllRequest = (
+		latestKey: "latest" | "stableLatest" | "nonBreakingStableLatest",
+	) => {
 		const packagesToInstall = packageRowsData
 			.map((row) => row[latestKey])
 			.filter<PackageLatestInfo & { status: "upgradable" }>(
@@ -480,18 +522,24 @@ function ManagePackagesHeading({
 			type: "upgradeAll",
 			hasUnityIncompatibleLatest,
 			packages,
+			prereleasePreference:
+				latestKey === "latest" ? "followSettings" : "stable",
 		});
 	};
-	const upgradableToLatest = packageRowsData.some(
-		(row) => row.latest.status === "upgradable",
-	);
 	const upgradingToPrerelease = packageRowsData.some(
 		(row) =>
 			row.latest.status === "upgradable" && row.latest.pkg.version.pre !== "",
 	);
-	const upgradableToStable =
-		packageRowsData.some((row) => row.stableLatest.status === "upgradable") &&
-		upgradingToPrerelease;
+	const upgradableToStable = packageRowsData.some(
+		(row) => row.stableLatest.status === "upgradable",
+	);
+	const upgradableToNonBreaking =
+		packageRowsData.some(
+			(row) => row.nonBreakingStableLatest.status === "upgradable",
+		) &&
+		packageRowsData.some(
+			(row) => !isSameLatest(row.stableLatest, row.nonBreakingStableLatest),
+		);
 
 	const searchRef = useRef<HTMLInputElement>(null);
 
@@ -543,28 +591,24 @@ function ManagePackagesHeading({
 				ref={searchRef}
 			/>
 
-			{upgradableToLatest && (
-				<Button
-					className="shrink-0"
-					onClick={() => onUpgradeAllRequest(false)}
-					disabled={isLoading}
-					variant={"success"}
-				>
-					{tc("projects:manage:button:upgrade all")}
-				</Button>
-			)}
-
-			{/* show this button only if some packages are upgradable to prerelease and there is different stable */}
-			{upgradableToStable && (
-				<Button
-					className="shrink-0"
-					onClick={() => onUpgradeAllRequest(true)}
-					disabled={isLoading}
-					variant={"success"}
-				>
-					{tc("projects:manage:button:upgrade all stable")}
-				</Button>
-			)}
+			<SplitButton
+				className="shrink-0"
+				variant={"success"}
+				actions={[
+					upgradableToStable && {
+						label: tc("projects:manage:button:upgrade all stable"),
+						onClick: () => onUpgradeAllRequest("stableLatest"),
+					},
+					upgradableToNonBreaking && {
+						label: tc("projects:manage:button:upgrade all non-breaking"),
+						onClick: () => onUpgradeAllRequest("nonBreakingStableLatest"),
+					},
+					upgradingToPrerelease && {
+						label: tc("projects:manage:button:upgrade all prerelease"),
+						onClick: () => onUpgradeAllRequest("latest"),
+					},
+				]}
+			/>
 
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
@@ -583,7 +627,7 @@ function ManagePackagesHeading({
 				</DropdownMenuContent>
 			</DropdownMenu>
 
-			<DropdownMenu>
+			<DropdownMenu onOpenChange={onPackageFilterOpenChange}>
 				<DropdownMenuTrigger asChild>
 					<Button className={"shrink-0 p-3"}>
 						{tc("projects:manage:button:package filters")}
@@ -596,16 +640,20 @@ function ManagePackagesHeading({
 						{tc("projects:manage:menu:repository filter")}
 					</DropdownMenuLabel>
 					<ScrollArea className={"flex flex-col"}>
-						<RepositoryMenuItem
-							hiddenUserRepositories={hiddenUserRepositories}
-							repositoryName={tt("vpm repositories:source:official")}
-							repositoryId={"com.vrchat.repos.official"}
-						/>
-						<RepositoryMenuItem
-							hiddenUserRepositories={hiddenUserRepositories}
-							repositoryName={tt("vpm repositories:source:curated")}
-							repositoryId={"com.vrchat.repos.curated"}
-						/>
+						{repositoriesInfo?.use_official_repository && (
+							<RepositoryMenuItem
+								hiddenUserRepositories={hiddenUserRepositories}
+								repositoryName={tt("vpm repositories:source:official")}
+								repositoryId={"com.vrchat.repos.official"}
+							/>
+						)}
+						{repositoriesInfo?.use_curated_repository && (
+							<RepositoryMenuItem
+								hiddenUserRepositories={hiddenUserRepositories}
+								repositoryName={tt("vpm repositories:source:curated")}
+								repositoryId={"com.vrchat.repos.curated"}
+							/>
+						)}
 						<UserLocalRepositoryMenuItem
 							hideUserLocalPackages={
 								repositoriesInfo?.hide_local_user_packages ?? false
@@ -653,6 +701,66 @@ function ManagePackagesHeading({
 	);
 }
 
+// Shows the first available action as a button, and all actions in the dropdown menu next to it.
+// The dropdown menu is omitted if there is only one action.
+function SplitButton({
+	actions,
+	className,
+	variant,
+}: {
+	actions: (false | { label: React.ReactNode; onClick: () => void })[];
+	className?: string;
+	variant?: React.ComponentProps<typeof Button>["variant"];
+}) {
+	const available = actions.filter((action) => action !== false);
+	const main = available[0];
+
+	if (main == null) return null;
+
+	if (available.length === 1) {
+		return (
+			<ButtonDisabledIfLoading
+				className={className}
+				variant={variant}
+				onClick={main.onClick}
+			>
+				{main.label}
+			</ButtonDisabledIfLoading>
+		);
+	}
+
+	return (
+		<DropdownMenu>
+			<div className={cn("flex divide-x", className)}>
+				<ButtonDisabledIfLoading
+					className={"rounded-r-none"}
+					variant={variant}
+					onClick={main.onClick}
+				>
+					{main.label}
+				</ButtonDisabledIfLoading>
+				<DropdownMenuTrigger asChild className={"rounded-l-none"}>
+					<ButtonDisabledIfLoading variant={variant}>
+						<ChevronDown className={"w-4 h-4"} />
+					</ButtonDisabledIfLoading>
+				</DropdownMenuTrigger>
+			</div>
+			<DropdownMenuContent>
+				{available.map((action, index) => (
+					<DropdownMenuItemDisabledIfLoading
+						// biome-ignore lint/suspicious/noArrayIndexKey: items are stateless
+						key={index}
+						className={"p-3"}
+						onClick={action.onClick}
+					>
+						{action.label}
+					</DropdownMenuItemDisabledIfLoading>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 // if installed and not latest, can upgrade, reinstall or remove
 // if installed, can reinstall or remove
 // if not installed, can install
@@ -664,13 +772,21 @@ const possibleUpdateKind = [
 	"canInstallOrUpgrade",
 	"canReinstallOrRemove",
 	"canInstallOrUpgradeStable",
+	"canInstallOrUpgradeNonBreaking",
 ] as const;
 
 type BulkUpdateModeBase = {
 	[k in (typeof possibleUpdateKind)[number]]: boolean;
 };
-type PackageBulkUpdateMode = BulkUpdateModeBase & { latestIsStable: boolean };
-type BulkUpdateMode = BulkUpdateModeBase & { hasPackages: boolean };
+type PackageBulkUpdateMode = BulkUpdateModeBase & {
+	latestIsStable: boolean;
+	stableIsMajorUpgrade: boolean;
+};
+type BulkUpdateMode = BulkUpdateModeBase & {
+	allLatestIsStable: boolean;
+	someStableIsMajorUpgrade: boolean;
+	hasPackages: boolean;
+};
 
 function updateModeFromPackageModes(
 	map: PackageBulkUpdateMode[],
@@ -678,20 +794,30 @@ function updateModeFromPackageModes(
 	let canInstallOrUpgrade = true;
 	let canReinstallOrRemove = true;
 	let canInstallOrUpgradeStable = true;
+	let canInstallOrUpgradeNonBreaking = true;
 	let allLatestIsStable = true;
+	let someStableIsMajorUpgrade = false;
+	let someInstalled = false;
 
 	for (const mode of map) {
 		canInstallOrUpgrade &&= mode.canInstallOrUpgrade;
 		canReinstallOrRemove &&= mode.canReinstallOrRemove;
 		canInstallOrUpgradeStable &&= mode.canInstallOrUpgradeStable;
+		canInstallOrUpgradeNonBreaking &&= mode.canInstallOrUpgradeNonBreaking;
 		allLatestIsStable &&= mode.latestIsStable;
+		someStableIsMajorUpgrade ||= mode.stableIsMajorUpgrade;
+		someInstalled ||= mode.canReinstallOrRemove;
 	}
 
 	return {
 		canInstallOrUpgrade,
 		canReinstallOrRemove,
-		// if all packages latest is stable, installOrUpgrade is same as installOrUpgradeStable
-		canInstallOrUpgradeStable: !allLatestIsStable && canInstallOrUpgradeStable,
+		canInstallOrUpgradeStable,
+		// non-breaking is meaningless if all packages are newly installed
+		canInstallOrUpgradeNonBreaking:
+			someInstalled && canInstallOrUpgradeNonBreaking,
+		allLatestIsStable,
+		someStableIsMajorUpgrade,
 		hasPackages: map.length > 0,
 	};
 }
@@ -705,14 +831,28 @@ function bulkUpdateModeForPackage(pkg: PackageRowInfo): PackageBulkUpdateMode {
 	const canInstallOrUpgradeStable: boolean = pkg.installed
 		? pkg.stableLatest.status === "upgradable"
 		: pkg.stableLatest.status !== "none";
+	const canInstallOrUpgradeNonBreaking: boolean = pkg.installed
+		? pkg.nonBreakingStableLatest.status === "upgradable"
+		: pkg.nonBreakingStableLatest.status !== "none";
 	const latestIsStable =
 		pkg.latest.status !== "none" && pkg.latest.pkg.version.pre === "";
+	const stableIsMajorUpgrade = !isSameLatest(
+		pkg.stableLatest,
+		pkg.nonBreakingStableLatest,
+	);
 	return {
 		canInstallOrUpgrade,
 		canReinstallOrRemove,
 		canInstallOrUpgradeStable,
+		canInstallOrUpgradeNonBreaking,
 		latestIsStable,
+		stableIsMajorUpgrade,
 	};
+}
+
+function isSameLatest(a: PackageLatestInfo, b: PackageLatestInfo): boolean {
+	if (a.status === "none" || b.status === "none") return a.status === b.status;
+	return compareVersion(a.pkg.version, b.pkg.version) === 0;
 }
 
 function canBulkUpdate(
@@ -731,13 +871,30 @@ function BulkUpdateCard({
 	bulkUpdatePackageIds,
 	packageRowsData,
 	cancel,
+	showPrereleasePackages,
+	guiAnimation,
+	containerRef,
 }: {
 	bulkUpdateMode: BulkUpdateMode;
 	bulkUpdatePackageIds: string[];
 	packageRowsData: PackageRowInfo[];
 	cancel?: () => void;
+	showPrereleasePackages: boolean;
+	guiAnimation: boolean;
+	containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
+	const visible = bulkUpdateMode.hasPackages;
 	const count = bulkUpdatePackageIds.length;
+
+	const [displayMode, setDisplayMode] = useState(bulkUpdateMode);
+	const [displayCount, setDisplayCount] = useState(count);
+	if (visible && displayMode !== bulkUpdateMode) {
+		setDisplayMode(bulkUpdateMode);
+	}
+	if (visible && displayCount !== count) {
+		setDisplayCount(count);
+	}
+
 	const { projectPath } = Route.useSearch();
 	const packageChange = useMutation(applyChangesMutation(projectPath));
 
@@ -755,9 +912,9 @@ function BulkUpdateCard({
 		});
 	};
 
-	const bulkInstallOrUpgradeAll = (stable: boolean) => {
-		const latestKey = stable ? "stableLatest" : "latest";
-
+	const bulkInstallOrUpgradeAll = (
+		latestKey: "latest" | "stableLatest" | "nonBreakingStableLatest",
+	) => {
 		const packageRowByPackageId = new Map(
 			packageRowsData.map((r) => [r.id, r]),
 		);
@@ -790,50 +947,77 @@ function BulkUpdateCard({
 			type: "bulkInstalled",
 			hasUnityIncompatibleLatest,
 			packages,
+			prereleasePreference:
+				latestKey === "latest" ? "followSettings" : "stable",
 		});
 	};
 
-	if (!bulkUpdateMode.hasPackages) return null;
 	return (
-		<Card
-			className={
-				"shrink-0 p-2 compact:p-1 flex flex-row gap-2 compact:gap-1 bg-secondary text-secondary-foreground flex-wrap"
-			}
+		<div
+			ref={containerRef}
+			className={cn(
+				"grid",
+				guiAnimation && "transition-[grid-template-rows] duration-200 ease-out",
+			)}
+			style={{ gridTemplateRows: visible ? "1fr" : "0fr" }}
 		>
-			{bulkUpdateMode.canInstallOrUpgrade && (
-				<ButtonDisabledIfLoading
-					onClick={() => bulkInstallOrUpgradeAll?.(false)}
+			<div className="overflow-hidden min-h-0">
+				<Card
+					className={
+						"mt-2 compact:mt-1.5 shrink-0 p-2 compact:p-1 flex flex-row gap-2 compact:gap-1 bg-secondary text-secondary-foreground flex-wrap"
+					}
 				>
-					{tc("projects:manage:button:install selected latest")}
-				</ButtonDisabledIfLoading>
-			)}
-			{bulkUpdateMode.canInstallOrUpgradeStable && (
-				<ButtonDisabledIfLoading
-					onClick={() => bulkInstallOrUpgradeAll?.(true)}
-				>
-					{tc("projects:manage:button:install selected stable latest")}
-				</ButtonDisabledIfLoading>
-			)}
-			{bulkUpdateMode.canReinstallOrRemove && (
-				<ButtonDisabledIfLoading onClick={bulkReinstallAll}>
-					{tc("projects:manage:button:reinstall selected")}
-				</ButtonDisabledIfLoading>
-			)}
-			{bulkUpdateMode.canReinstallOrRemove && (
-				<ButtonDisabledIfLoading
-					onClick={bulkRemoveAll}
-					variant={"destructive"}
-				>
-					{tc("projects:manage:button:uninstall selected")}
-				</ButtonDisabledIfLoading>
-			)}
-			<ButtonDisabledIfLoading onClick={cancel} variant={"warning"}>
-				{tc("projects:manage:button:clear selection")}
-				{" ("}
-				{tc("projects:manage:n packages selected", { count })}
-				{")"}
-			</ButtonDisabledIfLoading>
-		</Card>
+					<SplitButton
+						actions={[
+							displayMode.canInstallOrUpgradeStable && {
+								label: tc(
+									"projects:manage:button:install selected stable latest",
+								),
+								onClick: () => bulkInstallOrUpgradeAll("stableLatest"),
+							},
+							displayMode.canInstallOrUpgradeNonBreaking &&
+								displayMode.someStableIsMajorUpgrade && {
+									label: tc(
+										"projects:manage:button:install selected non-breaking",
+									),
+									onClick: () =>
+										bulkInstallOrUpgradeAll("nonBreakingStableLatest"),
+								},
+							// Even if all selected packages are stable, their dependencies may have
+							// prerelease versions, which the stable options avoid.
+							(!displayMode.allLatestIsStable || showPrereleasePackages) &&
+								displayMode.canInstallOrUpgrade && {
+									label: tc(
+										"projects:manage:button:install selected prerelease",
+									),
+									onClick: () => bulkInstallOrUpgradeAll("latest"),
+								},
+						]}
+					/>
+					{displayMode.canReinstallOrRemove && (
+						<ButtonDisabledIfLoading onClick={bulkReinstallAll}>
+							{tc("projects:manage:button:reinstall selected")}
+						</ButtonDisabledIfLoading>
+					)}
+					{displayMode.canReinstallOrRemove && (
+						<ButtonDisabledIfLoading
+							onClick={bulkRemoveAll}
+							variant={"destructive"}
+						>
+							{tc("projects:manage:button:uninstall selected")}
+						</ButtonDisabledIfLoading>
+					)}
+					<ButtonDisabledIfLoading onClick={cancel} variant={"warning"}>
+						{tc("projects:manage:button:clear selection")}
+						{" ("}
+						{tc("projects:manage:n packages selected", {
+							count: displayCount,
+						})}
+						{")"}
+					</ButtonDisabledIfLoading>
+				</Card>
+			</div>
+		</div>
 	);
 }
 
@@ -967,7 +1151,7 @@ const PackageRow = memo(function PackageRow({
 	bulkUpdateAvailable: boolean;
 	onBulkUpdateCheckboxClick: (pkg: PackageRowInfo, shiftKey: boolean) => void;
 }) {
-	const cellClass = "p-3.5 compact:py-1";
+	const cellClass = "px-2.5 py-3 compact:py-1";
 	const noGrowCellClass = `${cellClass} w-1`;
 	const versionNames = [...pkg.unityCompatible.keys()];
 	const latestVersion: string | undefined = versionNames[0];
@@ -1026,7 +1210,7 @@ const PackageRow = memo(function PackageRow({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<div
-							className={`flex flex-col ${pkg.installed ? "" : "opacity-50"}`}
+							className={`flex flex-col ${pkg.installed ? "" : "opacity-50"} -my-1`}
 						>
 							<p className="font-normal">{pkg.displayName}</p>
 							<p className="font-normal opacity-50 text-sm compact:hidden">

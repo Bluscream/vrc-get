@@ -8,16 +8,62 @@ The format is based on [Keep a Changelog].
 
 ## [Unreleased]
 ### Added
+- `--method call-cli` for `vrc-get vcc unity update` to load the list of Unity installations with Unity CLI `#3137` `#3418`
+- `VRC_GET_VPM_PROFILE_DIR` environment variable to test against portable VCC `#3504`
 
 ### Changed
+- Changed license of this project to MPL-2.0 `#3231`
+- Changed how the Project List is managed `#3184` `#3347` `#3353`
+  - Added a project list for ALCOM / vrc-get and logic to sync it with VCC's project list.
+  - Added a configuration option for the project list syncing mode.
+- VPM Repositories with invalid version name will be accepted `#3325`
+  - Package versions with invalid version names wll be ignored instead.
+- VCC 2.5.0 Features compatibility `#3336`
+  - This release adds Unity 6.0 VRCSDK support.
+- Improved how packages and their dependencies are installed, upgraded, and removed `#3358` `#3378` `#3379`
+  - Versions of packages no longer change unexpectedly when installing or upgrading packages.
+    - Other packages in your project are no longer downgraded, unless you downgrade the package that requires them.
+    - Packages are always installed with the version you selected.
+    - You'll see a version conflict instead if those versions don't work together.
+  - You'll see fewer version conflicts.
+    - If some version of a dependency works with all packages in your project, that version is installed instead of the newest one.
+    - Conflicts with packages that are removed together as unused are no longer reported.
+  - Installed packages are kept more consistent with what your project requires.
+    - Packages you don't need are no longer installed or reinstalled when installing packages.
+    - Packages are no longer removed as unused while another package in your project still requires them.
+    - Dependencies of the removed package are now removed even if another package still requires the removed package.
+  - Installing multiple packages at once no longer skips a package installed as an unlocked package.
+  - Versions that work with the Unity version of your project are preferred, even if they conflict with other packages.
+    - For example, VRChat SDK 3.11.x-beta for Unity 6 is installed even if another package requires an older SDK.
+    - Prerelease versions are installed this way only if no stable version works with the Unity version.
+- The environment folder path is now recorded in `vrc-get/settings.json` for future improvements `#3380`
+- `vrc-get search` now also searches package keywords `#3389`
+- The id of a repository in the settings is no longer cleared when the repository becomes no id `#3392`
+  - Previously, id is cleared instead.
+- Improved the error message when all remote repositories fail to download `#3495`
+  - The URL and reason for each repository are now logged as warnings.
 
 ### Deprecated
+- `vrc-get install --name` option and `vrc-get.aliases` property of packages `#3389`
+  - They may be removed in a future minor version since they have been experimental.
+  - Use `vrc-get search` to find the name (id) of the package instead.
 
 ### Removed
 
 ### Fixed
+- Compatibility with the MSIX version of Unity Hub `#3298` `#3321`
+  - Recently Unity Hub released the MSIX version of Unity Hub, and it's now default.
+- `vrc-get vcc unity update --method read-config` fails if Unity Hub is not installed `#3137`
+- Unity 2021.3.45f2 could not be added because its version string was rejected as invalid `#3204`
+- Installing a user package that contains symbolic links panics instead of showing an error `#3448`
+- Unity might stop responding on Windows when a package with native DLLs is upgraded while Unity is open `#3503`
 
 ### Security
+
+## [1.9.3] - 2026-10-23
+### Changed
+- Upgraded rustls-webpki to 0.103.16 (HotFix)
+  - Addresses recent eMudhra intermediate CA key compromise (No single CVE number)
 
 ## [1.9.2] - 2026-07-12
 ### Changed
@@ -516,7 +562,8 @@ The format is based on [Keep a Changelog].
 ## [0.1.0] - 2023-01-25
 Initial Release
 
-[Unreleased]: https://github.com/vrc-get/vrc-get/compare/v1.9.2...HEAD
+[Unreleased]: https://github.com/vrc-get/vrc-get/compare/v1.9.3...HEAD
+[1.9.3]: https://github.com/vrc-get/vrc-get/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/vrc-get/vrc-get/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/vrc-get/vrc-get/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/vrc-get/vrc-get/compare/v1.8.2...v1.9.0

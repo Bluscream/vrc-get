@@ -1,9 +1,18 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::commands::prelude::*;
 use crate::templates;
 use crate::templates::{
     AlcomTemplate, new_user_template_id, parse_alcom_template, serialize_alcom_template,
 };
-use crate::utils::{find_existing_parent_dir_or_home, trash_delete};
+use crate::utils::find_existing_parent_dir_or_home;
 use futures::AsyncWriteExt;
 use indexmap::IndexMap;
 use itertools::Itertools;
@@ -170,7 +179,7 @@ pub async fn environment_save_template(
 ) -> Result<(), RustError> {
     let template = AlcomTemplate {
         display_name: name.clone(),
-        update_date: Some(chrono::Utc::now()),
+        update_date: Some(jiff::Timestamp::now()),
         id: Some(id.clone().unwrap_or_else(new_user_template_id)),
         base,
         unity_version: Some(VersionRange::from_str(&unity_range).map_err(|x| {
@@ -303,7 +312,7 @@ pub async fn environment_remove_template(
         Some(template) => {
             info!("deleting template {id}");
             let template = io.resolve(template.source_path.as_ref().unwrap());
-            if let Err(err) = trash_delete(template.clone()).await {
+            if let Err(err) = crate::os::trash_delete(template.clone()).await {
                 error!("failed to remove template: {err}");
             } else {
                 info!(
@@ -386,9 +395,11 @@ pub struct TauriImportDuplicated {
     id: String,
     existing_path: PathBuf,
     existing_name: String,
-    existing_update_date: Option<chrono::DateTime<chrono::offset::Utc>>,
+    #[specta(type = Option<String>)]
+    existing_update_date: Option<jiff::Timestamp>,
     importing_name: String,
-    importing_update_date: Option<chrono::DateTime<chrono::offset::Utc>>,
+    #[specta(type = Option<String>)]
+    importing_update_date: Option<jiff::Timestamp>,
     #[serde_as(as = "serde_with::base64::Base64")]
     #[specta(type = &str)]
     data: Vec<u8>,

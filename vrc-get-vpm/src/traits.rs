@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::io;
 use crate::io::DefaultProjectIo;
 use crate::utils::MapResultExt;
@@ -6,7 +15,6 @@ use core::iter::Iterator;
 use core::option::Option;
 use futures::prelude::*;
 use indexmap::IndexMap;
-use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use url::Url;
 
@@ -153,7 +161,7 @@ impl HttpClient for reqwest::Client {
     }
 }
 
-impl HttpClient for Infallible {
+impl HttpClient for ! {
     async fn get(&self, _: &Url, _: &IndexMap<&str, &str>) -> io::Result<impl AsyncRead> {
         Ok(io::empty())
     }

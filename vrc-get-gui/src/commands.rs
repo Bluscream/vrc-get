@@ -1,16 +1,26 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use environment::packages::TauriParsedRepositories;
 use log::error;
 use serde::Serialize;
 pub use start::startup;
 use tauri::generate_handler;
 use tauri::ipc::Invoke;
 pub use uri_custom_scheme::handle_vrc_get_scheme;
-use vrc_get_vpm::environment::VccDatabaseConnection;
+use vrc_get_vpm::environment::{ProjectManagement, ProjectManagementError};
 use vrc_get_vpm::io::{DefaultEnvironmentIo, DefaultProjectIo};
 use vrc_get_vpm::unity_project::{
-    AddPackageErr, MigrateUnity2022Error, MigrateVpmError, ReinstalPackagesError, ResolvePackageErr,
+    AddPackageErr, MigrateUnityError, MigrateVpmError, ReinstalPackagesError, ResolvePackageErr,
 };
 use vrc_get_vpm::version::{Version, VersionRange};
 use vrc_get_vpm::{PackageInfo, PackageManifest, UnityProject};
@@ -40,6 +50,7 @@ pub(crate) use async_command::AsyncCommandContext;
 mod environment;
 mod project;
 mod start;
+mod unity_dependency;
 mod uri_custom_scheme;
 mod util;
 
@@ -77,8 +88,11 @@ pub(crate) fn handlers() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         environment::config::environment_project_view_mode,
         environment::config::environment_set_project_view_mode,
         environment::config::environment_set_unity_hub_access_method,
+        environment::config::environment_set_libxml2_missing_action,
+        environment::config::environment_set_unity_environment_variables,
         environment::config::environment_set_template_favorite,
         environment::projects::environment_projects,
+        environment::projects::environment_fix_project_list_mismatch,
         environment::projects::environment_add_project_with_picker,
         environment::projects::environment_remove_project_by_path,
         environment::projects::environment_copy_project_for_migration,
@@ -117,12 +131,15 @@ pub(crate) fn handlers() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         environment::backups::environment_delete_backup,
         environment::backups::environment_read_backup_metadata,
         environment::settings::environment_set_show_prerelease_packages,
+        environment::settings::environment_set_use_official_repository,
+        environment::settings::environment_set_use_curated_repository,
         environment::settings::environment_set_backup_format,
         environment::settings::environment_set_exclude_vpm_packages_from_backup,
         environment::settings::environment_set_release_channel,
         environment::settings::environment_set_use_alcom_for_vcc_protocol,
         environment::settings::environment_get_default_unity_arguments,
         environment::settings::environment_set_default_unity_arguments,
+        environment::settings::environment_set_project_list_sync_mode,
         environment::templates::environment_export_template,
         environment::templates::environment_get_alcom_template,
         environment::templates::environment_pick_unity_packages,
@@ -141,11 +158,13 @@ pub(crate) fn handlers() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         project::project_remove_packages,
         project::project_apply_pending_changes,
         project::project_clear_pending_changes,
-        project::project_migrate_project_to_2022,
+        project::project_migrate_vrc_unity,
         project::project_call_unity_for_migration,
         project::project_migrate_project_to_vpm,
         project::project_open_unity,
         project::project_is_unity_launching,
+        project::project_unity_status,
+        project::project_bring_unity_to_front,
         project::project_close_unity,
         project::project_kill_unity,
         project::project_create_backup,
@@ -153,17 +172,25 @@ pub(crate) fn handlers() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         project::project_set_custom_unity_args,
         project::project_get_unity_path,
         project::project_set_unity_path,
+        project::project_set_display_name,
+        project::project_clear_display_name,
+        unity_dependency::unity_dependency_check,
+        unity_dependency::unity_dependency_install_rosetta,
+        unity_dependency::unity_dependency_save_libxml2_deb_package,
+        unity_dependency::unity_dependency_save_libxml2_rpm_package,
         util::util_open,
         util::util_open_url,
         util::util_open_url_nocheck,
         util::util_get_log_entries,
         util::util_get_version,
         util::util_check_for_update,
+        util::util_check_for_update_background,
         util::util_install_and_upgrade,
         util::util_is_bad_hostname,
         util::util_pick_directory,
         crate::deep_link_support::deep_link_has_add_repository,
         crate::deep_link_support::deep_link_take_add_repository,
+        crate::deep_link_support::deep_link_take_import_repositories,
         crate::deep_link_support::deep_link_install_vcc,
         crate::deep_link_support::deep_link_imported_clear_non_toasted_count,
         crate::deep_link_support::deep_link_reduce_imported_clear_non_toasted_count,
@@ -194,8 +221,11 @@ pub(crate) fn export_ts() {
             environment::config::environment_project_view_mode,
             environment::config::environment_set_project_view_mode,
             environment::config::environment_set_unity_hub_access_method,
+            environment::config::environment_set_libxml2_missing_action,
+            environment::config::environment_set_unity_environment_variables,
             environment::config::environment_set_template_favorite,
             environment::projects::environment_projects,
+            environment::projects::environment_fix_project_list_mismatch,
             environment::projects::environment_add_project_with_picker,
             environment::projects::environment_remove_project_by_path,
             environment::projects::environment_copy_project_for_migration,
@@ -234,12 +264,15 @@ pub(crate) fn export_ts() {
             environment::backups::environment_delete_backup,
             environment::backups::environment_read_backup_metadata,
             environment::settings::environment_set_show_prerelease_packages,
+            environment::settings::environment_set_use_official_repository,
+            environment::settings::environment_set_use_curated_repository,
             environment::settings::environment_set_backup_format,
             environment::settings::environment_set_exclude_vpm_packages_from_backup,
             environment::settings::environment_set_release_channel,
             environment::settings::environment_set_use_alcom_for_vcc_protocol,
             environment::settings::environment_get_default_unity_arguments,
             environment::settings::environment_set_default_unity_arguments,
+            environment::settings::environment_set_project_list_sync_mode,
             environment::templates::environment_export_template,
             environment::templates::environment_get_alcom_template,
             environment::templates::environment_pick_unity_packages,
@@ -258,11 +291,13 @@ pub(crate) fn export_ts() {
             project::project_remove_packages,
             project::project_apply_pending_changes,
             project::project_clear_pending_changes,
-            project::project_migrate_project_to_2022,
+            project::project_migrate_vrc_unity,
             project::project_call_unity_for_migration,
             project::project_migrate_project_to_vpm,
             project::project_open_unity,
             project::project_is_unity_launching,
+            project::project_unity_status,
+            project::project_bring_unity_to_front,
             project::project_close_unity,
             project::project_kill_unity,
             project::project_create_backup,
@@ -270,23 +305,32 @@ pub(crate) fn export_ts() {
             project::project_set_custom_unity_args,
             project::project_get_unity_path,
             project::project_set_unity_path,
+            project::project_set_display_name,
+            project::project_clear_display_name,
+            unity_dependency::unity_dependency_check,
+            unity_dependency::unity_dependency_install_rosetta,
+            unity_dependency::unity_dependency_save_libxml2_deb_package,
+            unity_dependency::unity_dependency_save_libxml2_rpm_package,
             util::util_open,
             util::util_open_url,
             util::util_open_url_nocheck,
             util::util_get_log_entries,
             util::util_get_version,
             util::util_check_for_update,
+            util::util_check_for_update_background,
             util::util_install_and_upgrade,
             util::util_is_bad_hostname,
             util::util_pick_directory,
             crate::deep_link_support::deep_link_has_add_repository,
             crate::deep_link_support::deep_link_take_add_repository,
+            crate::deep_link_support::deep_link_take_import_repositories,
             crate::deep_link_support::deep_link_install_vcc,
             crate::deep_link_support::deep_link_imported_clear_non_toasted_count,
             crate::deep_link_support::deep_link_reduce_imported_clear_non_toasted_count,
         ])
         .typ::<uri_custom_scheme::GlobalInfo>()
         .typ::<environment::projects::TauriUpdatedRealProjectInfo>()
+        .dangerously_cast_bigints_to_number()
         .export(specta_typescript::Typescript::default(), export_path)
         .unwrap();
 }
@@ -297,15 +341,19 @@ fn test_export_ts() {
 }
 
 async fn update_project_last_modified(io: &DefaultEnvironmentIo, project_dir: &Path) {
-    async fn inner(io: &DefaultEnvironmentIo, project_dir: &Path) -> Result<(), io::Error> {
-        let mut connection = VccDatabaseConnection::connect(io).await?;
-        connection.update_project_last_modified(&project_dir.to_string_lossy())?;
-        connection.save(io).await?;
+    async fn inner(
+        io: &DefaultEnvironmentIo,
+        project_dir: &Path,
+    ) -> Result<(), ProjectManagementError> {
+        let mut projects = ProjectManagement::start_no_migration(io).await?;
+        projects
+            .update_project_last_modified(&project_dir.to_string_lossy())
+            .await?;
         Ok(())
     }
 
     if let Err(err) = inner(io, project_dir).await {
-        eprintln!("error updating project updated_at on vcc: {err}");
+        error!("error updating project updated_at on vcc: {err}");
     }
 }
 
@@ -410,6 +458,7 @@ impl_from_error!(
     async_zip::error::ZipError,
     vrc_get_vpm::environment::AddRepositoryErr,
     vrc_get_vpm::unity_project::RemovePackageErr,
+    ProjectManagementError,
     fs_extra::error::Error,
 );
 
@@ -446,10 +495,10 @@ impl From<MigrateVpmError> for RustError {
     }
 }
 
-impl From<MigrateUnity2022Error> for RustError {
-    fn from(value: MigrateUnity2022Error) -> Self {
+impl From<MigrateUnityError> for RustError {
+    fn from(value: MigrateUnityError) -> Self {
         match value {
-            MigrateUnity2022Error::AddPackageErr(add_err) => add_err.into(),
+            MigrateUnityError::AddPackageErr(add_err) => add_err.into(),
             value => RustError::unrecoverable(value),
         }
     }

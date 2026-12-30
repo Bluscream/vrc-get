@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import {
 	commands,
 	type TauriBasePackageInfo,
@@ -5,7 +14,7 @@ import {
 } from "@/lib/bindings";
 
 export const VRC_GET_CATALOG_URL =
-	"https://raw.githubusercontent.com/vrc-get/vrc-get/master/repositories.txt";
+	"https://raw.githubusercontent.com/vrc-get/vrc-get/master/repositories.alcomrepositories";
 
 export const VPM_CATALOG_URL =
 	"https://raw.githubusercontent.com/kurotu/vpm-catalog/master/repositories.txt";

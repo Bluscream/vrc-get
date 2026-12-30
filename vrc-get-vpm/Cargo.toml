@@ -2,10 +2,10 @@
 name = "vrc-get-vpm"
 
 # discreate versioning since this library will not have stable versions
-version = "0.0.17-beta.0"
+version = "0.0.18-beta.1"
 
-edition.workspace = true
 license.workspace = true
+edition.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
@@ -17,12 +17,12 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 async-stream = "0.3"
-async_zip = { version = "0.0.18", features = ["deflate", "tokio", "deflate64"] }
+async_zip = { version = "0.0.19", features = ["deflate", "tokio", "deflate64"] }
 either = { version = "1", features = ["serde"] }
 futures = "0.3"
 hex = "0.4"
 indexmap = { version = "2", features = ["serde"] }
-itertools = "0.15"
+itertools = "0.16"
 log = { version = "0.4", features = ['kv'] }
 pin-project-lite = "0.2"
 reqwest = { version = "0.13", features = ["stream"], default-features = false }
@@ -32,12 +32,12 @@ sha2 = "0.11"
 tokio-util = "0.7"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
-lazy_static = "1"
-enum-map = "2"
 
 vrc-get-litedb = { version = "0.3.0-beta.8", optional = true, default-features = false, features = [
     'shared-mutex',
 ] }
+rusqlite = { version = "0.44.0", optional = true, default-features = false, features = ["bundled", "cache"] }
+parking_lot = { version = "0.13.0", optional = true, features = ["arc_lock", "send_guard"] }
 tokio = { version = "1", features = ["fs", "process"] }
 serde_path_to_error = "0.1"
 serde-value = "0.7"
@@ -47,21 +47,26 @@ sha1 = "0.11"
 [target."cfg(windows)".dependencies]
 dirs-sys = "0.5"
 winreg = { version = "0.56", optional = true }
-windows = { version = "0.62", features = ["Win32_System_Threading", "Win32_Security"] }
+windows = { version = "0.101", features = ["Win32_Storage_Packaging_Appx", "Win32_System_Threading", "Win32_Security"] }
 
 [target."cfg(target_os = \"macos\")".dependencies]
 plist = { version = "1", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+env_logger = "0.11.11"
+proptest = "1.12.0"
 
 [features]
-default = ["rustls"]
+default = ["rustls", "vpm-profile-dir-env"]
 native-tls = ["reqwest/native-tls-vendored"]
 rustls = ["reqwest/rustls"]
+
+# Reads the VPM profile folder from VRC_GET_VPM_PROFILE_DIR environment variable
+vpm-profile-dir-env = []
 
 unity-hub = ["dep:plist", "windows/Win32_Storage_FileSystem"]
 unity = []
 
-experimental-project-management = ["vrc-get-litedb", 'unity-hub', 'unity']
+experimental-project-management = ["vrc-get-litedb", 'unity-hub', 'unity', 'dep:rusqlite', 'dep:parking_lot']
 experimental-unity-management = ["vrc-get-litedb", 'dep:winreg']

@@ -1,7 +1,16 @@
-use crate::io::{DefaultProjectIo, IoTrait};
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
+use crate::io::{DefaultProjectIo, DirEntry, IoTrait};
 use crate::traits::AbortCheck;
 use crate::unity_project::find_legacy_assets::collect_legacy_assets;
-use crate::version::DependencyRange;
+use crate::version::{DependencyRange, Version};
 use crate::{PackageInfo, UnityProject, unity_compatible};
 use crate::{PackageInstaller, io};
 use either::Either;
@@ -10,6 +19,7 @@ use futures::prelude::*;
 use log::debug;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::future::ready;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -30,6 +40,9 @@ pub struct PendingProjectChanges<'env> {
     pub(crate) remove_legacy_folders: Vec<(Box<Path>, &'env str)>,
 
     pub(crate) conflicts: HashMap<Box<str>, ConflictInfo>,
+
+    /// Installed packages not found in any repository. They are kept as installed.
+    pub(crate) skipped_missing: Vec<(Box<str>, Version)>,
 }
 
 #[derive(Debug)]
@@ -119,6 +132,7 @@ impl ConflictInfo {
 pub(crate) struct Builder<'env> {
     package_changes: HashMap<Box<str>, PackageChange<'env>>,
     conflicts: HashMap<Box<str>, ConflictInfo>,
+    skipped_missing: Vec<(Box<str>, Version)>,
 }
 
 impl<'env> Builder<'env> {
@@ -126,7 +140,13 @@ impl<'env> Builder<'env> {
         Self {
             package_changes: HashMap::new(),
             conflicts: HashMap::new(),
+            skipped_missing: Vec::new(),
         }
+    }
+
+    pub fn skip_missing(&mut self, name: Box<str>, version: Version) -> &mut Self {
+        self.skipped_missing.push((name, version));
+        self
     }
 
     pub fn add_to_dependencies(&mut self, name: Box<str>, version: DependencyRange) -> &mut Self {
@@ -306,6 +326,17 @@ impl<'env> Builder<'env> {
             .and_then(|x| x.to_dependencies.as_ref())
     }
 
+    pub(crate) fn adding_dependencies(&self) -> impl Iterator<Item = (&str, &DependencyRange)> {
+        self.package_changes.iter().filter_map(|(name, change)| {
+            let range = change.as_install()?.to_dependencies.as_ref()?;
+            Some((name.as_ref(), range))
+        })
+    }
+
+    pub(crate) fn is_removing(&self, name: &str) -> bool {
+        (self.package_changes.get(name)).is_some_and(|change| change.as_remove().is_some())
+    }
+
     pub(crate) fn get_installing(&self, name: &str) -> Option<PackageInfo<'env>> {
         self.package_changes
             .get(name)
@@ -339,6 +370,7 @@ impl<'env> Builder<'env> {
         PendingProjectChanges {
             package_changes: self.package_changes,
             conflicts: self.conflicts,
+            skipped_missing: self.skipped_missing,
 
             remove_legacy_files: vec![],
             remove_legacy_folders: vec![],
@@ -367,10 +399,6 @@ impl<'env> Builder<'env> {
             self.conflicts_unity(package);
         }
 
-        debug!("Finding unused packages");
-
-        self.mark_and_sweep_packages(unity_project);
-
         debug!("Collecting legacy assets");
 
         let legacy_assets =
@@ -381,13 +409,17 @@ impl<'env> Builder<'env> {
         PendingProjectChanges {
             package_changes: self.package_changes,
             conflicts: self.conflicts,
+            skipped_missing: self.skipped_missing,
 
             remove_legacy_files: legacy_assets.files,
             remove_legacy_folders: legacy_assets.folders,
         }
     }
 
-    fn mark_and_sweep_packages(&mut self, unity_project: &UnityProject) {
+    /// Removes the packages that become unused by the changes.
+    ///
+    /// Adding packages doesn't need this since the dependency resolution finds them.
+    pub(crate) fn remove_unused_packages(&mut self, unity_project: &UnityProject) {
         fn mark_recursive<'a, F, I>(
             entrypoint: impl Iterator<Item = &'a str>,
             get_dependencies: F,
@@ -476,9 +508,17 @@ impl<'env> Builder<'env> {
             // keep installing packages even if the package is not used by any dependencies
             let package_changes = installing_packages.iter().map(Box::as_ref);
 
+            // We never remove the packages that are not removable even if nobody requires them,
+            // so we have to keep the packages they require.
+            let kept_packages = unity_project
+                .locked_packages()
+                .map(|locked| locked.name())
+                .filter(|name| !removable.contains(name));
+
             let entry_points = unlocked_dependencies
                 .chain(dependencies)
-                .chain(package_changes);
+                .chain(package_changes)
+                .chain(kept_packages);
 
             mark_recursive(entry_points, |dep_name| {
                 if let Some(to_install) = self
@@ -492,6 +532,8 @@ impl<'env> Builder<'env> {
                     Either::Right(
                         unity_project
                             .get_locked(dep_name)
+                            // The packages we remove don't require anything anymore.
+                            .filter(|_| !self.is_removing(dep_name))
                             .into_iter()
                             .flat_map(|dep| dep.dependencies.keys())
                             .map(Box::as_ref),
@@ -526,6 +568,10 @@ impl PendingProjectChanges<'_> {
 
     pub fn conflicts(&self) -> &HashMap<Box<str>, ConflictInfo> {
         &self.conflicts
+    }
+
+    pub fn skipped_missing(&self) -> &[(Box<str>, Version)] {
+        &self.skipped_missing
     }
 }
 
@@ -671,7 +717,7 @@ impl UnityProject {
                 // from temp directory so we don't clean temp directory.
             } else {
                 // cleanup temp directory when rollback successfully finished
-                cleanup_temp_dir(&self.io).await;
+                context.cleanup_temp_dir(&self.io).await;
             }
 
             r = Err(e);
@@ -679,7 +725,7 @@ impl UnityProject {
             // installation process finished successfully
 
             // cleanup
-            cleanup_temp_dir(&self.io).await;
+            context.cleanup_temp_dir(&self.io).await;
 
             // remove legacy assets
             remove_assets(
@@ -691,14 +737,6 @@ impl UnityProject {
                     .map(|(p, _)| p.as_ref()),
             )
             .await;
-        }
-
-        async fn cleanup_temp_dir(io: &DefaultProjectIo) {
-            // cleanup temp directory
-            // we ignore error since some file might be locked by unity.
-            io.remove_dir_all(PKG_TEMP_DIR.as_ref()).await.ok();
-            // remove temp dir also if it's empty
-            io.remove_dir(TEMP_DIR.as_ref()).await.ok();
         }
 
         r
@@ -717,6 +755,9 @@ async fn extract_packages<Env: PackageInstaller>(
     // resolve all packages
     join_all(packages.iter().map(|package| {
         async {
+            if !valid_package_name(package.name()) {
+                return Err(io::Error::other("Insecure package name"));
+            }
             env.install_package(io, *package, &extract_dir.join(package.name()), &abort)
                 .await
         }
@@ -735,6 +776,15 @@ async fn extract_packages<Env: PackageInstaller>(
     }
 
     Ok(())
+}
+
+fn valid_package_name(name: &str) -> bool {
+    let mut iter = Path::new(name).components();
+    !name.contains(['/', '\\'])
+        && matches!(
+            (iter.next(), iter.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        )
 }
 
 /// The context that holds information to restore changes to packages directory when recoverable error occurs
@@ -827,6 +877,49 @@ impl<'a> InstallPackageContext<'a> {
         }
 
         Ok(())
+    }
+
+    async fn cleanup_temp_dir(&self, io: &DefaultProjectIo) {
+        // On Windows, AssetDatabase.Refresh might hang if old package folders are left in the
+        // temp directory, so we move the contents out of them and remove the folders.
+        let moved_dir = Path::new(PKG_TEMP_DIR).join(uuid::Uuid::new_v4().to_string());
+        for dir in [&self.remove_temp_dir, &self.install_temp_dir] {
+            let moved_dir = moved_dir.join(dir.file_name().unwrap());
+            for package in read_dir_names(io, dir, true).await {
+                let package_dir = dir.join(&package);
+                let moved_package_dir = moved_dir.join(&package);
+                io.create_dir_all(&moved_package_dir).await.ok();
+                for name in read_dir_names(io, &package_dir, false).await {
+                    let moved = moved_package_dir.join(&name);
+                    io.rename(&package_dir.join(&name), &moved).await.ok();
+                }
+                io.remove_dir(&package_dir).await.ok();
+            }
+        }
+
+        // we ignore errors since some file might be locked by unity.
+        io.remove_dir_all(PKG_TEMP_DIR.as_ref()).await.ok();
+        // remove temp dir also if it's empty
+        io.remove_dir(TEMP_DIR.as_ref()).await.ok();
+
+        // we collect names before renaming entries since renaming while reading the directory might skip some.
+        // `dirs_only` skips linked package folders so that we never move the contents of their targets.
+        async fn read_dir_names(
+            io: &DefaultProjectIo,
+            dir: &Path,
+            dirs_only: bool,
+        ) -> Vec<OsString> {
+            let mut names = Vec::new();
+            let Ok(mut entries) = io.read_dir(dir).await else {
+                return names;
+            };
+            while let Some(Ok(entry)) = entries.next().await {
+                if !dirs_only || entry.file_type().await.is_ok_and(|x| x.is_dir()) {
+                    names.push(entry.file_name());
+                }
+            }
+            names
+        }
     }
 }
 

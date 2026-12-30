@@ -9,53 +9,44 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './../app/__root'
-import { Route as SetupRouteRouteImport } from './../app/_setup/route'
-import { Route as MainRouteRouteImport } from './../app/_main/route'
 import { Route as IndexRouteImport } from './../app/index'
-import { Route as MainSettingsIndexRouteImport } from './../app/_main/settings/index'
-import { Route as MainProjectsIndexRouteImport } from './../app/_main/projects/index'
-import { Route as MainLogIndexRouteImport } from './../app/_main/log/index'
-import { Route as MainDevPaletteIndexRouteImport } from './../app/_main/dev-palette/index'
+import { Route as MainRouteRouteImport } from './../app/_main/route'
+import { Route as SetupRouteRouteImport } from './../app/_setup/route'
 import { Route as MainBackupsIndexRouteImport } from './../app/_main/backups/index'
-import { Route as SetupSetupUnityHubIndexRouteImport } from './../app/_setup/setup/unity-hub/index'
-import { Route as SetupSetupSystemSettingIndexRouteImport } from './../app/_setup/setup/system-setting/index'
-import { Route as SetupSetupProjectPathIndexRouteImport } from './../app/_setup/setup/project-path/index'
-import { Route as SetupSetupFinishIndexRouteImport } from './../app/_setup/setup/finish/index'
-import { Route as SetupSetupBackupsIndexRouteImport } from './../app/_setup/setup/backups/index'
-import { Route as SetupSetupAppearanceIndexRouteImport } from './../app/_setup/setup/appearance/index'
-import { Route as MainSettingsLicensesIndexRouteImport } from './../app/_main/settings/licenses/index'
-import { Route as MainProjectsManageIndexRouteImport } from './../app/_main/projects/manage/index'
-import { Route as MainPackagesUserPackagesIndexRouteImport } from './../app/_main/packages/user-packages/index'
-import { Route as MainPackagesTemplatesIndexRouteImport } from './../app/_main/packages/templates/index'
-import { Route as MainPackagesRepositoriesIndexRouteImport } from './../app/_main/packages/repositories/index'
+import { Route as MainDevPaletteIndexRouteImport } from './../app/_main/dev-palette/index'
+import { Route as MainLogIndexRouteImport } from './../app/_main/log/index'
+import { Route as MainProjectsIndexRouteImport } from './../app/_main/projects/index'
+import { Route as MainSettingsIndexRouteImport } from './../app/_main/settings/index'
 import { Route as MainPackagesCatalogIndexRouteImport } from './../app/_main/packages/catalog/index'
+import { Route as MainPackagesRepositoriesIndexRouteImport } from './../app/_main/packages/repositories/index'
+import { Route as MainPackagesTemplatesIndexRouteImport } from './../app/_main/packages/templates/index'
+import { Route as MainPackagesUserPackagesIndexRouteImport } from './../app/_main/packages/user-packages/index'
+import { Route as MainProjectsManageIndexRouteImport } from './../app/_main/projects/manage/index'
+import { Route as MainSettingsLicensesIndexRouteImport } from './../app/_main/settings/licenses/index'
+import { Route as SetupSetupAppearanceIndexRouteImport } from './../app/_setup/setup/appearance/index'
+import { Route as SetupSetupBackupsIndexRouteImport } from './../app/_setup/setup/backups/index'
+import { Route as SetupSetupFinishIndexRouteImport } from './../app/_setup/setup/finish/index'
+import { Route as SetupSetupProjectPathIndexRouteImport } from './../app/_setup/setup/project-path/index'
+import { Route as SetupSetupSystemSettingIndexRouteImport } from './../app/_setup/setup/system-setting/index'
+import { Route as SetupSetupUnityHubIndexRouteImport } from './../app/_setup/setup/unity-hub/index'
+import { Route as SetupSetupUnityIndexRouteImport } from './../app/_setup/setup/unity/index'
 
-const SetupRouteRoute = SetupRouteRouteImport.update({
-  id: '/_setup',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MainRouteRoute = MainRouteRouteImport.update({
   id: '/_main',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const SetupRouteRoute = SetupRouteRouteImport.update({
+  id: '/_setup',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MainSettingsIndexRoute = MainSettingsIndexRouteImport.update({
-  id: '/settings/',
-  path: '/settings/',
-  getParentRoute: () => MainRouteRoute,
-} as any)
-const MainProjectsIndexRoute = MainProjectsIndexRouteImport.update({
-  id: '/projects/',
-  path: '/projects/',
-  getParentRoute: () => MainRouteRoute,
-} as any)
-const MainLogIndexRoute = MainLogIndexRouteImport.update({
-  id: '/log/',
-  path: '/log/',
+const MainBackupsIndexRoute = MainBackupsIndexRouteImport.update({
+  id: '/backups/',
+  path: '/backups/',
   getParentRoute: () => MainRouteRoute,
 } as any)
 const MainDevPaletteIndexRoute = MainDevPaletteIndexRouteImport.update({
@@ -63,65 +54,25 @@ const MainDevPaletteIndexRoute = MainDevPaletteIndexRouteImport.update({
   path: '/dev-palette/',
   getParentRoute: () => MainRouteRoute,
 } as any)
-const MainBackupsIndexRoute = MainBackupsIndexRouteImport.update({
-  id: '/backups/',
-  path: '/backups/',
+const MainLogIndexRoute = MainLogIndexRouteImport.update({
+  id: '/log/',
+  path: '/log/',
   getParentRoute: () => MainRouteRoute,
 } as any)
-const SetupSetupUnityHubIndexRoute = SetupSetupUnityHubIndexRouteImport.update({
-  id: '/setup/unity-hub/',
-  path: '/setup/unity-hub/',
-  getParentRoute: () => SetupRouteRoute,
-} as any)
-const SetupSetupSystemSettingIndexRoute =
-  SetupSetupSystemSettingIndexRouteImport.update({
-    id: '/setup/system-setting/',
-    path: '/setup/system-setting/',
-    getParentRoute: () => SetupRouteRoute,
-  } as any)
-const SetupSetupProjectPathIndexRoute =
-  SetupSetupProjectPathIndexRouteImport.update({
-    id: '/setup/project-path/',
-    path: '/setup/project-path/',
-    getParentRoute: () => SetupRouteRoute,
-  } as any)
-const SetupSetupFinishIndexRoute = SetupSetupFinishIndexRouteImport.update({
-  id: '/setup/finish/',
-  path: '/setup/finish/',
-  getParentRoute: () => SetupRouteRoute,
-} as any)
-const SetupSetupBackupsIndexRoute = SetupSetupBackupsIndexRouteImport.update({
-  id: '/setup/backups/',
-  path: '/setup/backups/',
-  getParentRoute: () => SetupRouteRoute,
-} as any)
-const SetupSetupAppearanceIndexRoute =
-  SetupSetupAppearanceIndexRouteImport.update({
-    id: '/setup/appearance/',
-    path: '/setup/appearance/',
-    getParentRoute: () => SetupRouteRoute,
-  } as any)
-const MainSettingsLicensesIndexRoute =
-  MainSettingsLicensesIndexRouteImport.update({
-    id: '/settings/licenses/',
-    path: '/settings/licenses/',
-    getParentRoute: () => MainRouteRoute,
-  } as any)
-const MainProjectsManageIndexRoute = MainProjectsManageIndexRouteImport.update({
-  id: '/projects/manage/',
-  path: '/projects/manage/',
+const MainProjectsIndexRoute = MainProjectsIndexRouteImport.update({
+  id: '/projects/',
+  path: '/projects/',
   getParentRoute: () => MainRouteRoute,
 } as any)
-const MainPackagesUserPackagesIndexRoute =
-  MainPackagesUserPackagesIndexRouteImport.update({
-    id: '/packages/user-packages/',
-    path: '/packages/user-packages/',
-    getParentRoute: () => MainRouteRoute,
-  } as any)
-const MainPackagesTemplatesIndexRoute =
-  MainPackagesTemplatesIndexRouteImport.update({
-    id: '/packages/templates/',
-    path: '/packages/templates/',
+const MainSettingsIndexRoute = MainSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => MainRouteRoute,
+} as any)
+const MainPackagesCatalogIndexRoute =
+  MainPackagesCatalogIndexRouteImport.update({
+    id: '/packages/catalog/',
+    path: '/packages/catalog/',
     getParentRoute: () => MainRouteRoute,
   } as any)
 const MainPackagesRepositoriesIndexRoute =
@@ -130,12 +81,67 @@ const MainPackagesRepositoriesIndexRoute =
     path: '/packages/repositories/',
     getParentRoute: () => MainRouteRoute,
   } as any)
-const MainPackagesCatalogIndexRoute =
-  MainPackagesCatalogIndexRouteImport.update({
-    id: '/packages/catalog/',
-    path: '/packages/catalog/',
+const MainPackagesTemplatesIndexRoute =
+  MainPackagesTemplatesIndexRouteImport.update({
+    id: '/packages/templates/',
+    path: '/packages/templates/',
     getParentRoute: () => MainRouteRoute,
   } as any)
+const MainPackagesUserPackagesIndexRoute =
+  MainPackagesUserPackagesIndexRouteImport.update({
+    id: '/packages/user-packages/',
+    path: '/packages/user-packages/',
+    getParentRoute: () => MainRouteRoute,
+  } as any)
+const MainProjectsManageIndexRoute = MainProjectsManageIndexRouteImport.update({
+  id: '/projects/manage/',
+  path: '/projects/manage/',
+  getParentRoute: () => MainRouteRoute,
+} as any)
+const MainSettingsLicensesIndexRoute =
+  MainSettingsLicensesIndexRouteImport.update({
+    id: '/settings/licenses/',
+    path: '/settings/licenses/',
+    getParentRoute: () => MainRouteRoute,
+  } as any)
+const SetupSetupAppearanceIndexRoute =
+  SetupSetupAppearanceIndexRouteImport.update({
+    id: '/setup/appearance/',
+    path: '/setup/appearance/',
+    getParentRoute: () => SetupRouteRoute,
+  } as any)
+const SetupSetupBackupsIndexRoute = SetupSetupBackupsIndexRouteImport.update({
+  id: '/setup/backups/',
+  path: '/setup/backups/',
+  getParentRoute: () => SetupRouteRoute,
+} as any)
+const SetupSetupFinishIndexRoute = SetupSetupFinishIndexRouteImport.update({
+  id: '/setup/finish/',
+  path: '/setup/finish/',
+  getParentRoute: () => SetupRouteRoute,
+} as any)
+const SetupSetupProjectPathIndexRoute =
+  SetupSetupProjectPathIndexRouteImport.update({
+    id: '/setup/project-path/',
+    path: '/setup/project-path/',
+    getParentRoute: () => SetupRouteRoute,
+  } as any)
+const SetupSetupSystemSettingIndexRoute =
+  SetupSetupSystemSettingIndexRouteImport.update({
+    id: '/setup/system-setting/',
+    path: '/setup/system-setting/',
+    getParentRoute: () => SetupRouteRoute,
+  } as any)
+const SetupSetupUnityHubIndexRoute = SetupSetupUnityHubIndexRouteImport.update({
+  id: '/setup/unity-hub/',
+  path: '/setup/unity-hub/',
+  getParentRoute: () => SetupRouteRoute,
+} as any)
+const SetupSetupUnityIndexRoute = SetupSetupUnityIndexRouteImport.update({
+  id: '/setup/unity/',
+  path: '/setup/unity/',
+  getParentRoute: () => SetupRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -156,6 +162,7 @@ export interface FileRoutesByFullPath {
   '/setup/project-path/': typeof SetupSetupProjectPathIndexRoute
   '/setup/system-setting/': typeof SetupSetupSystemSettingIndexRoute
   '/setup/unity-hub/': typeof SetupSetupUnityHubIndexRoute
+  '/setup/unity/': typeof SetupSetupUnityIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -176,6 +183,7 @@ export interface FileRoutesByTo {
   '/setup/project-path': typeof SetupSetupProjectPathIndexRoute
   '/setup/system-setting': typeof SetupSetupSystemSettingIndexRoute
   '/setup/unity-hub': typeof SetupSetupUnityHubIndexRoute
+  '/setup/unity': typeof SetupSetupUnityIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -199,6 +207,7 @@ export interface FileRoutesById {
   '/_setup/setup/project-path/': typeof SetupSetupProjectPathIndexRoute
   '/_setup/setup/system-setting/': typeof SetupSetupSystemSettingIndexRoute
   '/_setup/setup/unity-hub/': typeof SetupSetupUnityHubIndexRoute
+  '/_setup/setup/unity/': typeof SetupSetupUnityIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -221,6 +230,7 @@ export interface FileRouteTypes {
     | '/setup/project-path/'
     | '/setup/system-setting/'
     | '/setup/unity-hub/'
+    | '/setup/unity/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -241,6 +251,7 @@ export interface FileRouteTypes {
     | '/setup/project-path'
     | '/setup/system-setting'
     | '/setup/unity-hub'
+    | '/setup/unity'
   id:
     | '__root__'
     | '/'
@@ -263,6 +274,7 @@ export interface FileRouteTypes {
     | '/_setup/setup/project-path/'
     | '/_setup/setup/system-setting/'
     | '/_setup/setup/unity-hub/'
+    | '/_setup/setup/unity/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -273,11 +285,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/_setup': {
-      id: '/_setup'
-      path: ''
+    '/': {
+      id: '/'
+      path: '/'
       fullPath: '/'
-      preLoaderRoute: typeof SetupRouteRouteImport
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_main': {
@@ -287,32 +299,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MainRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
+    '/_setup': {
+      id: '/_setup'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof SetupRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_main/settings/': {
-      id: '/_main/settings/'
-      path: '/settings'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof MainSettingsIndexRouteImport
-      parentRoute: typeof MainRouteRoute
-    }
-    '/_main/projects/': {
-      id: '/_main/projects/'
-      path: '/projects'
-      fullPath: '/projects/'
-      preLoaderRoute: typeof MainProjectsIndexRouteImport
-      parentRoute: typeof MainRouteRoute
-    }
-    '/_main/log/': {
-      id: '/_main/log/'
-      path: '/log'
-      fullPath: '/log/'
-      preLoaderRoute: typeof MainLogIndexRouteImport
+    '/_main/backups/': {
+      id: '/_main/backups/'
+      path: '/backups'
+      fullPath: '/backups/'
+      preLoaderRoute: typeof MainBackupsIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
     '/_main/dev-palette/': {
@@ -322,81 +320,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MainDevPaletteIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
-    '/_main/backups/': {
-      id: '/_main/backups/'
-      path: '/backups'
-      fullPath: '/backups/'
-      preLoaderRoute: typeof MainBackupsIndexRouteImport
+    '/_main/log/': {
+      id: '/_main/log/'
+      path: '/log'
+      fullPath: '/log/'
+      preLoaderRoute: typeof MainLogIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
-    '/_setup/setup/unity-hub/': {
-      id: '/_setup/setup/unity-hub/'
-      path: '/setup/unity-hub'
-      fullPath: '/setup/unity-hub/'
-      preLoaderRoute: typeof SetupSetupUnityHubIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_setup/setup/system-setting/': {
-      id: '/_setup/setup/system-setting/'
-      path: '/setup/system-setting'
-      fullPath: '/setup/system-setting/'
-      preLoaderRoute: typeof SetupSetupSystemSettingIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_setup/setup/project-path/': {
-      id: '/_setup/setup/project-path/'
-      path: '/setup/project-path'
-      fullPath: '/setup/project-path/'
-      preLoaderRoute: typeof SetupSetupProjectPathIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_setup/setup/finish/': {
-      id: '/_setup/setup/finish/'
-      path: '/setup/finish'
-      fullPath: '/setup/finish/'
-      preLoaderRoute: typeof SetupSetupFinishIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_setup/setup/backups/': {
-      id: '/_setup/setup/backups/'
-      path: '/setup/backups'
-      fullPath: '/setup/backups/'
-      preLoaderRoute: typeof SetupSetupBackupsIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_setup/setup/appearance/': {
-      id: '/_setup/setup/appearance/'
-      path: '/setup/appearance'
-      fullPath: '/setup/appearance/'
-      preLoaderRoute: typeof SetupSetupAppearanceIndexRouteImport
-      parentRoute: typeof SetupRouteRoute
-    }
-    '/_main/settings/licenses/': {
-      id: '/_main/settings/licenses/'
-      path: '/settings/licenses'
-      fullPath: '/settings/licenses/'
-      preLoaderRoute: typeof MainSettingsLicensesIndexRouteImport
+    '/_main/projects/': {
+      id: '/_main/projects/'
+      path: '/projects'
+      fullPath: '/projects/'
+      preLoaderRoute: typeof MainProjectsIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
-    '/_main/projects/manage/': {
-      id: '/_main/projects/manage/'
-      path: '/projects/manage'
-      fullPath: '/projects/manage/'
-      preLoaderRoute: typeof MainProjectsManageIndexRouteImport
+    '/_main/settings/': {
+      id: '/_main/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof MainSettingsIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
-    '/_main/packages/user-packages/': {
-      id: '/_main/packages/user-packages/'
-      path: '/packages/user-packages'
-      fullPath: '/packages/user-packages/'
-      preLoaderRoute: typeof MainPackagesUserPackagesIndexRouteImport
-      parentRoute: typeof MainRouteRoute
-    }
-    '/_main/packages/templates/': {
-      id: '/_main/packages/templates/'
-      path: '/packages/templates'
-      fullPath: '/packages/templates/'
-      preLoaderRoute: typeof MainPackagesTemplatesIndexRouteImport
+    '/_main/packages/catalog/': {
+      id: '/_main/packages/catalog/'
+      path: '/packages/catalog'
+      fullPath: '/packages/catalog/'
+      preLoaderRoute: typeof MainPackagesCatalogIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
     '/_main/packages/repositories/': {
@@ -406,12 +355,82 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MainPackagesRepositoriesIndexRouteImport
       parentRoute: typeof MainRouteRoute
     }
-    '/_main/packages/catalog/': {
-      id: '/_main/packages/catalog/'
-      path: '/packages/catalog'
-      fullPath: '/packages/catalog/'
-      preLoaderRoute: typeof MainPackagesCatalogIndexRouteImport
+    '/_main/packages/templates/': {
+      id: '/_main/packages/templates/'
+      path: '/packages/templates'
+      fullPath: '/packages/templates/'
+      preLoaderRoute: typeof MainPackagesTemplatesIndexRouteImport
       parentRoute: typeof MainRouteRoute
+    }
+    '/_main/packages/user-packages/': {
+      id: '/_main/packages/user-packages/'
+      path: '/packages/user-packages'
+      fullPath: '/packages/user-packages/'
+      preLoaderRoute: typeof MainPackagesUserPackagesIndexRouteImport
+      parentRoute: typeof MainRouteRoute
+    }
+    '/_main/projects/manage/': {
+      id: '/_main/projects/manage/'
+      path: '/projects/manage'
+      fullPath: '/projects/manage/'
+      preLoaderRoute: typeof MainProjectsManageIndexRouteImport
+      parentRoute: typeof MainRouteRoute
+    }
+    '/_main/settings/licenses/': {
+      id: '/_main/settings/licenses/'
+      path: '/settings/licenses'
+      fullPath: '/settings/licenses/'
+      preLoaderRoute: typeof MainSettingsLicensesIndexRouteImport
+      parentRoute: typeof MainRouteRoute
+    }
+    '/_setup/setup/appearance/': {
+      id: '/_setup/setup/appearance/'
+      path: '/setup/appearance'
+      fullPath: '/setup/appearance/'
+      preLoaderRoute: typeof SetupSetupAppearanceIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/backups/': {
+      id: '/_setup/setup/backups/'
+      path: '/setup/backups'
+      fullPath: '/setup/backups/'
+      preLoaderRoute: typeof SetupSetupBackupsIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/finish/': {
+      id: '/_setup/setup/finish/'
+      path: '/setup/finish'
+      fullPath: '/setup/finish/'
+      preLoaderRoute: typeof SetupSetupFinishIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/project-path/': {
+      id: '/_setup/setup/project-path/'
+      path: '/setup/project-path'
+      fullPath: '/setup/project-path/'
+      preLoaderRoute: typeof SetupSetupProjectPathIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/system-setting/': {
+      id: '/_setup/setup/system-setting/'
+      path: '/setup/system-setting'
+      fullPath: '/setup/system-setting/'
+      preLoaderRoute: typeof SetupSetupSystemSettingIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/unity-hub/': {
+      id: '/_setup/setup/unity-hub/'
+      path: '/setup/unity-hub'
+      fullPath: '/setup/unity-hub/'
+      preLoaderRoute: typeof SetupSetupUnityHubIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
+    }
+    '/_setup/setup/unity/': {
+      id: '/_setup/setup/unity/'
+      path: '/setup/unity'
+      fullPath: '/setup/unity/'
+      preLoaderRoute: typeof SetupSetupUnityIndexRouteImport
+      parentRoute: typeof SetupRouteRoute
     }
   }
 }
@@ -455,6 +474,7 @@ interface SetupRouteRouteChildren {
   SetupSetupProjectPathIndexRoute: typeof SetupSetupProjectPathIndexRoute
   SetupSetupSystemSettingIndexRoute: typeof SetupSetupSystemSettingIndexRoute
   SetupSetupUnityHubIndexRoute: typeof SetupSetupUnityHubIndexRoute
+  SetupSetupUnityIndexRoute: typeof SetupSetupUnityIndexRoute
 }
 
 const SetupRouteRouteChildren: SetupRouteRouteChildren = {
@@ -464,6 +484,7 @@ const SetupRouteRouteChildren: SetupRouteRouteChildren = {
   SetupSetupProjectPathIndexRoute: SetupSetupProjectPathIndexRoute,
   SetupSetupSystemSettingIndexRoute: SetupSetupSystemSettingIndexRoute,
   SetupSetupUnityHubIndexRoute: SetupSetupUnityHubIndexRoute,
+  SetupSetupUnityIndexRoute: SetupSetupUnityIndexRoute,
 }
 
 const SetupRouteRouteWithChildren = SetupRouteRoute._addFileChildren(

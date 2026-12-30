@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import { BugOff, CircleX, Info, OctagonAlert } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
 import { ScrollableCardTable } from "@/components/ScrollableCardTable";
@@ -82,7 +91,7 @@ export const LogsListCard = memo(function LogsListCard({
 });
 
 const LogRow = memo(function LogRow({ log }: { log: LogEntry }) {
-	const cellClass = "p-2.5 compact:py-1";
+	const cellClass = "px-2.5 py-3 compact:py-1";
 
 	const formatDate = (dateString: string) => {
 		const date = new Date(dateString);

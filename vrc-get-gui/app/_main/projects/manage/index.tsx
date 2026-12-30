@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
 import {
@@ -19,9 +28,16 @@ import type React from "react";
 import { Suspense, useMemo } from "react";
 import { copyProject } from "@/app/_main/projects/manage/-copy-project";
 import { BackupProjectDialog } from "@/components/BackupProjectDialog";
-import { HNavBar, VStack } from "@/components/layout";
+import { CloseUnityMenuItems } from "@/components/CloseUnityMenuItems";
+import {
+	HNavBar,
+	HNavBarButton,
+	HNavBarElementSlot,
+	VStack,
+} from "@/components/layout";
 import { OpenUnityButton } from "@/components/OpenUnityButton";
 import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
+import { SetProjectDisplayNameDialog } from "@/components/SetProjectDisplayNameDialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -51,14 +67,16 @@ import {
 } from "@/components/unity-arguments-settings";
 import type { TauriProjectDetails, TauriUnityVersions } from "@/lib/bindings";
 import { commands } from "@/lib/bindings";
-import { projectIsUnityLaunching } from "@/lib/close-unity";
 import { VRCSDK_PACKAGES, VRCSDK_UNITY_VERSIONS } from "@/lib/constants";
 import { type DialogContext, openSingleDialog } from "@/lib/dialog";
 import { tc } from "@/lib/i18n";
-import { openUnity } from "@/lib/open-unity";
 import { nameFromPath } from "@/lib/os";
-import { toastNormal, toastSuccess, toastThrownError } from "@/lib/toast";
-import { compareUnityVersionString, parseUnityVersion } from "@/lib/version";
+import { toastSuccess, toastThrownError } from "@/lib/toast";
+import {
+	compareUnityVersionString,
+	parseUnityVersion,
+	unityMajorName,
+} from "@/lib/version";
 import { combinePackagesAndProjectDetails } from "./-collect-package-row-info";
 import { PackageListCard } from "./-package-list-card";
 import { PageContextProvider } from "./-page-context";
@@ -232,11 +250,13 @@ function UnityVersionSelector({
 	detailsResult,
 	requestChangeUnityVersion,
 	unityVersions,
+	className,
 }: {
 	disabled?: boolean;
 	detailsResult: UseQueryResult<TauriProjectDetails>;
 	requestChangeUnityVersion: (version: string) => void;
 	unityVersions?: TauriUnityVersions;
+	className?: string;
 }) {
 	const unityVersionNames = useMemo(() => {
 		if (unityVersions == null) return null;
@@ -307,7 +327,7 @@ function UnityVersionSelector({
 			value={detailsResult.data?.unity_str ?? undefined}
 			onValueChange={requestChangeUnityVersion}
 		>
-			<SelectTrigger className={"compact:h-10"}>
+			<SelectTrigger className={className}>
 				{detailsResult.status === "success" ? (
 					(detailsResult.data.unity_str ?? "unknown")
 				) : (
@@ -377,6 +397,14 @@ function MigrationCards({
 			detailsResult.unity_str,
 			unityVersionsResult.recommended_version,
 		) !== 0;
+	const isMigrationTo6000_0Recommended = detailsResult.unity[0] === 2022;
+	const is6000_0PatchMigrationRecommended =
+		detailsResult.unity[0] === 6000 &&
+		detailsResult.unity[1] === 0 &&
+		compareUnityVersionString(
+			detailsResult.unity_str,
+			unityVersionsResult.recommended_6000_0_version,
+		) !== 0;
 
 	const isChinaToInternationalMigrationRecommended =
 		parseUnityVersion(detailsResult.unity_str)?.chinaIncrement != null;
@@ -384,7 +412,9 @@ function MigrationCards({
 	return (
 		<>
 			{isMigrationTo2022Recommended && (
-				<SuggestMigrateTo2022Card
+				<SuggestMajorMigrationCard
+					currentUnity={unityMajorName(currentUnity)}
+					targetUnity={unityMajorName(unityVersionsResult.recommended_version)}
 					disabled={isLoading}
 					onMigrateRequested={() =>
 						requestChangeUnityVersion(
@@ -395,11 +425,41 @@ function MigrationCards({
 				/>
 			)}
 			{is2022PatchMigrationRecommended && (
-				<Suggest2022PatchMigrationCard
+				<SuggestPatchMigrationCard
+					unityMajor={unityMajorName(unityVersionsResult.recommended_version)}
 					disabled={isLoading}
 					onMigrateRequested={() =>
 						requestChangeUnityVersion(
 							unityVersionsResult.recommended_version,
+							true,
+						)
+					}
+				/>
+			)}
+			{isMigrationTo6000_0Recommended && (
+				<SuggestMajorMigrationCard
+					currentUnity={unityMajorName(currentUnity)}
+					targetUnity={unityMajorName(
+						unityVersionsResult.recommended_6000_0_version,
+					)}
+					disabled={isLoading}
+					onMigrateRequested={() =>
+						requestChangeUnityVersion(
+							unityVersionsResult.recommended_6000_0_version,
+							true,
+						)
+					}
+				/>
+			)}
+			{is6000_0PatchMigrationRecommended && (
+				<SuggestPatchMigrationCard
+					unityMajor={unityMajorName(
+						unityVersionsResult.recommended_6000_0_version,
+					)}
+					disabled={isLoading}
+					onMigrateRequested={() =>
+						requestChangeUnityVersion(
+							unityVersionsResult.recommended_6000_0_version,
 							true,
 						)
 					}
@@ -421,17 +481,31 @@ function MigrationCards({
 	);
 }
 
-function SuggestMigrateTo2022Card({
+function SuggestMajorMigrationCard({
+	currentUnity,
+	targetUnity,
 	disabled,
 	onMigrateRequested,
 }: {
+	currentUnity: string;
+	targetUnity: string;
 	disabled?: boolean;
 	onMigrateRequested: () => void;
 }) {
 	return (
 		<Card className={"shrink-0 p-2 flex flex-row items-center compact:p-1"}>
 			<p className="cursor-pointer py-1.5 font-bold grow-0 shrink overflow-hidden whitespace-normal text-sm pl-2">
-				{tc("projects:manage:suggest unity migration")}
+				{
+					<>
+						Note! You're using a beta version of ALCOM. This migration warning
+						might be shown for versions that are in beta in VRChat at that time.
+						<br />
+					</>
+				}
+				{tc("projects:manage:suggest unity migration", {
+					currentUnity,
+					targetUnity,
+				})}
 			</p>
 			<div className={"grow shrink-0 w-2"} />
 			<Button
@@ -445,17 +519,19 @@ function SuggestMigrateTo2022Card({
 	);
 }
 
-function Suggest2022PatchMigrationCard({
+function SuggestPatchMigrationCard({
+	unityMajor,
 	disabled,
 	onMigrateRequested,
 }: {
+	unityMajor: string;
 	disabled?: boolean;
 	onMigrateRequested: () => void;
 }) {
 	return (
 		<Card className={"shrink-0 p-2 flex flex-row items-center compact:p-1"}>
 			<p className="cursor-pointer py-1.5 font-bold grow-0 shrink overflow-hidden whitespace-normal text-sm pl-2">
-				{tc("projects:manage:suggest unity patch migration")}
+				{tc("projects:manage:suggest unity patch migration", { unityMajor })}
 			</p>
 			<div className={"grow shrink-0 w-2"} />
 			<Button
@@ -510,7 +586,8 @@ function ProjectViewHeader({
 	) => void;
 }) {
 	const { projectPath } = Route.useSearch();
-	const projectName = nameFromPath(projectPath);
+	const projectName =
+		detailsResult?.data?.display_name || nameFromPath(projectPath);
 
 	return (
 		<HNavBar
@@ -519,21 +596,20 @@ function ProjectViewHeader({
 				<>
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button
-								className={"compact:h-10"}
+							<HNavBarButton
 								variant={"ghost"}
-								size={"sm"}
+								size={"icon"}
 								onClick={() => history.back()}
 							>
 								<ArrowLeft className={"w-5 h-5"} />
-							</Button>
+							</HNavBarButton>
 						</TooltipTrigger>
 						<TooltipContent>
 							{tc("projects:manage:tooltip:back to projects")}
 						</TooltipContent>
 					</Tooltip>
 
-					<div className={"pl-2 space-y-0 shrink min-w-0 compact:pl-0"}>
+					<div className={"pl-2 space-y-0 shrink min-w-0 compact:pl-0 -my-0.5"}>
 						<p className="cursor-pointer font-bold grow-0 whitespace-pre mb-0 leading-tight">
 							{projectName}
 						</p>
@@ -564,12 +640,14 @@ function ProjectViewHeader({
 							{tc("projects:manage:unity version")}
 						</p>
 						<div className={"flex"}>
-							<UnityVersionSelector
-								disabled={isLoading}
-								detailsResult={detailsResult}
-								unityVersions={unityVersionsResult.data}
-								requestChangeUnityVersion={requestChangeUnityVersion}
-							/>
+							<HNavBarElementSlot>
+								<UnityVersionSelector
+									disabled={isLoading}
+									detailsResult={detailsResult}
+									unityVersions={unityVersionsResult.data}
+									requestChangeUnityVersion={requestChangeUnityVersion}
+								/>
+							</HNavBarElementSlot>
 						</div>
 					</div>
 					<div className={"grow-0 shrink-0 w-max"}>
@@ -632,14 +710,10 @@ function projectGetUnityPath(projectPath: string) {
 
 function DropdownMenuContentBody({
 	projectPath,
-	unityVersion,
-	unityRevision,
 	removeProject,
 	onChangeLaunchOptions,
 }: {
 	projectPath: string;
-	unityVersion?: string | null;
-	unityRevision?: string | null;
 	removeProject?: () => void;
 	onChangeLaunchOptions?: () => void;
 }) {
@@ -689,48 +763,40 @@ function DropdownMenuContentBody({
 		}
 	};
 
-	const unityPath = unityPathQuery.data;
+	const onSetProjectDisplayName = async () => {
+		const details = queryOptions({
+			queryFn: () => commands.projectDetails(projectPath),
+			queryKey: ["projectDetails", projectPath],
+			refetchOnWindowFocus: false,
+		});
+		await queryClient.invalidateQueries(details);
+		const data = queryClient.getQueryData(details.queryKey);
 
-	const unityRunning =
-		useQuery(projectIsUnityLaunching(projectPath)).data ?? false;
-
-	// While Unity is open the main button is "Close Unity", so opening it moves in here.
-	const onOpenUnity = async () => {
-		await openUnity(projectPath, unityVersion ?? null, unityRevision);
-	};
-
-	const onKillUnity = async () => {
 		try {
-			const killed = await commands.projectKillUnity(projectPath);
-			if (killed) {
-				toastSuccess(tc("projects:toast:unity killed"));
-			} else {
-				toastNormal(tc("projects:toast:unity not running"));
-			}
+			await openSingleDialog(SetProjectDisplayNameDialog, {
+				project: {
+					path: projectPath,
+					name: nameFromPath(projectPath),
+					display_name: data?.display_name || null,
+				},
+			});
+			await queryClient.invalidateQueries({
+				queryKey: ["projectDetails", projectPath],
+			});
 		} catch (e) {
 			console.error(e);
 			toastThrownError(e);
 		}
 	};
 
+	const unityPath = unityPathQuery.data;
+
 	return (
 		<>
 			<DropdownMenuItem onClick={onChangeLaunchOptions}>
 				{tc("projects:menuitem:change launch options")}
 			</DropdownMenuItem>
-			{unityRunning && (
-				<>
-					<DropdownMenuItem onClick={onOpenUnity}>
-						{tc("projects:button:open unity")}
-					</DropdownMenuItem>
-					<DropdownMenuItem
-						onClick={onKillUnity}
-						className={"text-destructive focus:text-destructive"}
-					>
-						{tc("projects:menuitem:kill unity")}
-					</DropdownMenuItem>
-				</>
-			)}
+			<CloseUnityMenuItems projectPath={projectPath} />
 			{unityPath && (
 				<DropdownMenuItem onClick={() => setUnityPath.mutate(null)}>
 					{tc("projects:menuitem:forget unity path")}
@@ -741,6 +807,9 @@ function DropdownMenuContentBody({
 			</DropdownMenuItem>
 			<DropdownMenuItem onClick={onCopyProject}>
 				{tc("projects:menuitem:copy project")}
+			</DropdownMenuItem>
+			<DropdownMenuItem onClick={onSetProjectDisplayName}>
+				{tc("projects:set project display name")}
 			</DropdownMenuItem>
 			<DropdownMenuItem onClick={onBackup}>
 				{tc("projects:menuitem:backup")}
@@ -778,26 +847,25 @@ function ProjectButton({
 	return (
 		<DropdownMenu>
 			<div className={"flex divide-x"}>
-				<OpenUnityButton
-					projectPath={projectPath}
-					unityVersion={unityVersion}
-					unityRevision={unityRevision}
-					className={"rounded-r-none pl-4 pr-3 compact:h-10"}
-				/>
-				<DropdownMenuTrigger
-					asChild
-					className={"rounded-l-none pl-2 pr-2 compact:h-10"}
-				>
-					<Button>
-						<ChevronDown className={"w-4 h-4"} />
-					</Button>
-				</DropdownMenuTrigger>
+				<HNavBarElementSlot>
+					<OpenUnityButton
+						projectPath={projectPath}
+						unityVersion={unityVersion}
+						unityRevision={unityRevision}
+						className={"rounded-r-none"}
+					/>
+				</HNavBarElementSlot>
+				<HNavBarElementSlot>
+					<DropdownMenuTrigger asChild className={"rounded-l-none"}>
+						<Button>
+							<ChevronDown className={"w-4 h-4"} />
+						</Button>
+					</DropdownMenuTrigger>
+				</HNavBarElementSlot>
 			</div>
 			<DropdownMenuContent>
 				<DropdownMenuContentBody
 					projectPath={projectPath}
-					unityVersion={unityVersion}
-					unityRevision={unityRevision}
 					removeProject={() => {
 						void openSingleDialog(RemoveProjectDialog, {
 							project: {

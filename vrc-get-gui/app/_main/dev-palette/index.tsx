@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
 import { createFileRoute } from "@tanstack/react-router";
@@ -39,7 +48,7 @@ function Page() {
 			/>
 			<ScrollPageContainer>
 				<main className="flex flex-col gap-2 shrink grow">
-					<Card className={"shrink-0 p-4"}>
+					<Card className={"shrink-0 p-3"}>
 						<h2 className={"pb-2"}>File Selector</h2>
 						<div className={"flex gap-1 items-center"}>
 							<Input

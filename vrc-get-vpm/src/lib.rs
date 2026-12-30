@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 //! The vpm client library.
 //!
 //! TODO: documentation
@@ -20,7 +29,7 @@ pub mod repository;
 mod structs;
 mod traits;
 pub mod unity_project;
-pub mod utils;
+mod utils;
 pub mod version;
 mod version_selector;
 
@@ -28,6 +37,7 @@ pub mod repositories_file;
 
 #[cfg(feature = "unity")]
 pub mod unity;
+pub mod unity_cli;
 #[cfg(feature = "unity-hub")]
 pub mod unity_hub;
 
@@ -45,6 +55,9 @@ pub use version_selector::VersionSelector;
 
 pub const VRCHAT_RECOMMENDED_2022_UNITY: UnityVersion = UnityVersion::new_f1(2022, 3, 22);
 pub const VRCHAT_RECOMMENDED_2022_UNITY_HUB_LINK: &str = "unityhub://2022.3.22f1/887be4894c44";
+// 6000.0.67f1
+pub const VRCHAT_RECOMMENDED_6000_0_UNITY: UnityVersion = UnityVersion::new_f1(6000, 0, 67);
+pub const VRCHAT_RECOMMENDED_6000_0_UNITY_HUB_LINK: &str = "unityhub://6000.0.67f1/78a1c2bbeb6a";
 
 #[derive(Copy, Clone)]
 pub struct PackageInfo<'a> {

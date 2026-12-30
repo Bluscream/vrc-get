@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::UserRepoSetting;
 use crate::environment::PackageCollection;
 use crate::io;
@@ -134,10 +143,12 @@ impl VpmSettings {
         let mut changed = false;
 
         for repo in &mut json.user_repos {
+            // Like VCC, we don't clear the id if the repository doesn't have id.
             if let Some(cache) = collection.repositories.get_by_path(repo.local_path())
-                && cache.repo.id() != repo.id()
+                && let Some(new_id) = cache.repo.id()
+                && repo.id() != Some(new_id)
             {
-                repo.id = cache.repo.id().map(|x| x.into());
+                repo.id = Some(new_id.into());
                 changed = true;
             }
         }

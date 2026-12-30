@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
 import {
@@ -10,12 +19,20 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, LayoutGrid, LayoutList, RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
 import { createProject } from "@/app/_main/projects/-create-project";
+import { MismatchDialogContent } from "@/app/_main/projects/-project-list-mismatch";
 import { ProjectsGridCard } from "@/app/_main/projects/-projects-grid-card";
 import Loading from "@/app/-loading";
-import { HNavBar, HNavBarText, VStack } from "@/components/layout";
+import {
+	HNavBar,
+	HNavBarButton,
+	HNavBarElementSlot,
+	HNavBarText,
+	VStack,
+} from "@/components/layout";
 import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -57,6 +74,19 @@ function Page() {
 	});
 
 	const queryClient = useQueryClient();
+
+	const [mismatchDialogOpen, setMismatchDialogOpen] = useState<boolean | null>(
+		null,
+	);
+
+	if (
+		result.fetchStatus === "idle" &&
+		((result.data?.only_in_vcc?.length ?? 0) !== 0 ||
+			(result.data?.only_in_vrc_get?.length ?? 0) !== 0) &&
+		mismatchDialogOpen == null
+	) {
+		setMismatchDialogOpen(true);
+	}
 
 	const setViewModeMutation = useMutation({
 		mutationFn: async (value: string) => {
@@ -103,24 +133,32 @@ function Page() {
 					</Card>
 				) : viewMode === "List" ? (
 					<ProjectsTableCard
-						projects={result.data}
+						projects={result.data.projects}
 						search={search}
 						loading={loading}
 					/>
 				) : viewMode === "Grid" ? (
 					<ProjectsGridCard
-						projects={result.data}
+						projects={result.data.projects}
 						search={search}
 						loading={loading}
 					/>
 				) : (
 					<ProjectsTableCard
-						projects={result.data}
+						projects={result.data.projects}
 						search={search}
 						loading={loading}
 					/>
 				)}
 			</main>
+			<Dialog open={mismatchDialogOpen ?? false}>
+				{result.data && (
+					<MismatchDialogContent
+						data={result.data}
+						setDialogOpen={setMismatchDialogOpen}
+					/>
+				)}
+			</Dialog>
 		</VStack>
 	);
 }
@@ -194,8 +232,7 @@ function ProjectViewHeader({
 					<HNavBarText>{tc("projects")}</HNavBarText>
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button
-								className={"compact:h-10 compact:w-10"}
+							<HNavBarButton
 								variant={"ghost"}
 								size={"icon"}
 								onClick={() =>
@@ -208,20 +245,21 @@ function ProjectViewHeader({
 								) : (
 									<RefreshCw className={"w-5 h-5"} />
 								)}
-							</Button>
+							</HNavBarButton>
 						</TooltipTrigger>
 						<TooltipContent>{tc("projects:tooltip:refresh")}</TooltipContent>
 					</Tooltip>
 
-					<SearchBox
-						className={"w-max grow compact:h-10"}
-						value={search}
-						onChange={(e) => setSearch(e.target.value)}
-						ref={searchRef}
-					/>
+					<HNavBarElementSlot>
+						<SearchBox
+							className={"w-max grow"}
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+							ref={searchRef}
+						/>
+					</HNavBarElementSlot>
 
-					<Button
-						className={"compact:h-10"}
+					<HNavBarButton
 						variant={"ghost"}
 						onClick={() => {
 							if (viewMode === "List") {
@@ -247,26 +285,28 @@ function ProjectViewHeader({
 								<p className="ml-2">{tc("projects:list view")}</p>
 							</>
 						)}
-					</Button>
+					</HNavBarButton>
 				</>
 			}
 			trailing={
 				<DropdownMenu>
 					<div className={"flex divide-x"}>
-						<Button
-							className={"rounded-r-none pl-4 pr-3 compact:h-10"}
+						<HNavBarButton
+							className={"rounded-r-none pl-4 pr-3"}
 							onClick={startCreateProject}
 						>
 							{tc("projects:create new project")}
-						</Button>
-						<DropdownMenuTrigger
-							asChild
-							className={"rounded-l-none pl-2 pr-2 compact:h-10"}
-						>
-							<Button>
-								<ChevronDown className={"w-4 h-4"} />
-							</Button>
-						</DropdownMenuTrigger>
+						</HNavBarButton>
+						<HNavBarElementSlot>
+							<DropdownMenuTrigger
+								asChild
+								className={"rounded-l-none pl-2 pr-2"}
+							>
+								<Button>
+									<ChevronDown className={"w-4 h-4"} />
+								</Button>
+							</DropdownMenuTrigger>
+						</HNavBarElementSlot>
 					</div>
 					<DropdownMenuContent>
 						<DropdownMenuItem onClick={() => addProjectWithPicker.mutate()}>

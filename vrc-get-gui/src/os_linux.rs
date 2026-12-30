@@ -1,10 +1,19 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 // linux-specific functionality.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::prelude::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -12,8 +21,78 @@ use arc_swap::ArcSwapOption;
 use nix::libc::uname;
 use tauri::Manager;
 
-pub(crate) async fn start_command(name: &OsStr, path: &OsStr, args: &[&OsStr]) -> io::Result<()> {
-    super::start_command_posix(name, path, args).await
+use crate::os::BringUnityToFrontResult;
+
+pub(crate) const CAN_DETECT_UNITY_EDITOR_READY: bool = false;
+
+const USE_WAYLAND_ACTIVATION: bool = true;
+const USE_X11_ACTIVATION: bool = true;
+
+#[path = "linux_x11.rs"]
+mod linux_x11;
+
+#[path = "linux_wayland.rs"]
+mod linux_wayland;
+
+pub(crate) async fn start_command(
+    name: &OsStr,
+    path: &OsStr,
+    args: &[&OsStr],
+    options: &crate::os::StartOptions,
+) -> io::Result<super::LaunchedProcess> {
+    super::start_command_posix(name, path, args, options).await
+}
+
+/// Should be called after [`fix_env_variables`] so that the paths are kept.
+pub(crate) fn apply_start_options(command: &mut Command, options: &crate::os::StartOptions) {
+    command.envs(options.env.iter().map(|(k, v)| (k, v)));
+    if let Some(library_dir) = &options.library_dir {
+        add_library_path(command, library_dir);
+    }
+}
+
+/// Appends `dir` to `LD_LIBRARY_PATH`, respecting the value already set to the command.
+fn add_library_path(command: &mut Command, dir: &Path) {
+    let current = match command
+        .get_envs()
+        .find(|(name, _)| *name == "LD_LIBRARY_PATH")
+    {
+        Some((_, value)) => value.map(ToOwned::to_owned),
+        None => std::env::var_os("LD_LIBRARY_PATH"),
+    };
+    let mut value = current
+        .filter(|current| !current.is_empty())
+        .unwrap_or_default();
+    if !value.is_empty() {
+        value.push(":");
+    }
+    value.push(dir);
+    command.env("LD_LIBRARY_PATH", value);
+}
+
+pub(super) fn bring_unity_to_front(project_path: &Path) -> io::Result<BringUnityToFrontResult> {
+    let pids = crate::unity_process::find_unity_process_ids_for_project(project_path);
+    if pids.is_empty() {
+        return Ok(BringUnityToFrontResult::WindowNotFound);
+    }
+
+    if USE_WAYLAND_ACTIVATION && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        match linux_wayland::activate(project_path, &pids) {
+            Ok(BringUnityToFrontResult::BroughtToFront) => {
+                return Ok(BringUnityToFrontResult::BroughtToFront);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::debug!("Wayland activation failed: {e}");
+            }
+        }
+    }
+
+    if USE_X11_ACTIVATION {
+        return linux_x11::activate(&pids);
+    }
+
+    Ok(BringUnityToFrontResult::WindowNotFound)
 }
 
 pub(super) fn compute_os_info() -> String {
@@ -182,4 +261,43 @@ pub fn is_noexec(path: &Path) -> bool {
     nix::sys::statvfs::statvfs(path)
         .map(|s| s.flags().contains(FsFlags::ST_NOEXEC))
         .unwrap_or(false)
+}
+
+pub(crate) fn is_read_only_mount(path: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    // Creating an unnamed temporary file reports EROFS before checking the permission for read-only
+    // mounts and read-only btrfs subvolumes so we can check without the root privileges.
+    // O_TMPFILE does not create an entry even if it succeeded, so this code does not alter
+    // the system state except for the unnamed inode entry created for a short time.
+    // We need to support btrfs subvolumes for SteamOS, but statvfs does not report read-only btrfs subvolumes.
+
+    // statvfs does not report read-only btrfs subvolumes, which SteamOS uses.
+    // Linux reports EROFS for them before checking the permission, so we can check without
+    // the root privileges. O_TMPFILE does not create an entry even if it succeeded.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(nix::libc::O_TMPFILE)
+        .mode(0o600)
+        .open(path)
+        .is_err_and(|e| e.raw_os_error() == Some(nix::libc::EROFS))
+}
+
+pub(crate) async fn trash_delete(path: PathBuf) -> io::Result<()> {
+    use gtk::gio;
+    use gtk::gio::prelude::FileExt;
+    tokio::task::spawn_blocking(move || {
+        gio::File::for_path(crate::os::canonicalize_parent_for_trash(&path)?)
+            .trash(gio::Cancellable::NONE)
+            .map_err(|err| {
+                let kind = if err.matches(gio::IOErrorEnum::NotFound) {
+                    io::ErrorKind::NotFound
+                } else {
+                    io::ErrorKind::Other
+                };
+                io::Error::new(kind, err)
+            })
+    })
+    .await
+    .unwrap()
 }

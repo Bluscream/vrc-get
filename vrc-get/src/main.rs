@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 #![deny(clippy::wildcard_enum_match_arm)]
 
 extern crate core;
@@ -10,6 +19,11 @@ mod commands;
 #[tokio::main]
 async fn main() {
     init_log();
+    #[cfg(target_os = "macos")]
+    if let Err(e) = rlimit::increase_nofile_limit(4096) {
+        log::error!("error while increasing nofile limit: {e}");
+    }
+
     commands::Command::parse().run().await;
 }
 

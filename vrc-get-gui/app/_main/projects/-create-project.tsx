@@ -1,5 +1,14 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import { useMutation } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { CircleAlert, RefreshCw } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { VStack } from "@/components/layout";
@@ -29,38 +38,87 @@ import { queryClient } from "@/lib/query-client";
 import { toastError, toastSuccess, toastThrownError } from "@/lib/toast";
 
 export async function createProject() {
-	const information = await commands.environmentProjectCreationInformation();
+	try {
+		const information = await commands.environmentProjectCreationInformation();
 
-	using dialog = showDialog();
-	const result = await dialog.ask(EnteringInformation, {
-		templates: information.templates,
-		favoriteTemplates: information.favorite_templates,
-		lastUsedTemplate: information.last_used_template,
-		projectLocation: information.default_path,
-		recentProjectLocations: information.recent_project_locations,
-	});
+		using dialog = showDialog();
+		const result = await dialog.ask(EnteringInformation, {
+			templates: information.templates,
+			favoriteTemplates: information.favorite_templates,
+			lastUsedTemplate: information.last_used_template,
+			projectLocation: information.default_path,
+			recentProjectLocations: information.recent_project_locations,
+		});
 
-	if (result == null) return;
+		if (result == null) return;
 
-	dialog.replace(<CreatingProject />);
+		dialog.replace(<CreatingProject />);
 
-	await commands.environmentCreateProject(
-		result.projectLocation,
-		result.projectName,
-		result.templateId,
-		information.templates_version,
-		result.unityVersion,
+		const createResult = await commands.environmentCreateProject(
+			result.projectLocation,
+			result.projectName,
+			result.templateId,
+			information.templates_version,
+			result.unityVersion,
+		);
+		switch (createResult.type) {
+			case "MissingUnityPackages":
+				await dialog.askClosing(MissingUnityPackagesDialog, {
+					paths: createResult.paths,
+				});
+				return;
+			case "Successful":
+				break;
+			default:
+				assertNever(createResult);
+		}
+		dialog.close();
+		toastSuccess(tt("projects:toast:project created"));
+		await queryClient.invalidateQueries({
+			queryKey: ["environmentProjects"],
+		});
+		const projectPath = `${result.projectLocation}${pathSeparator()}${result.projectName}`;
+		await router.navigate({
+			to: "/projects/manage",
+			search: { projectPath },
+		});
+	} catch (e) {
+		toastThrownError(e);
+	}
+}
+
+function MissingUnityPackagesDialog({
+	paths,
+	dialog,
+}: {
+	paths: string[];
+	dialog: DialogContext<void>;
+}) {
+	return (
+		<div>
+			<DialogTitle className={"text-destructive"}>
+				<CircleAlert className="size-6 inline" />{" "}
+				{tc("projects:dialog:missing unitypackages")}
+			</DialogTitle>
+			<div>
+				<p className={"whitespace-normal"}>
+					{tc("projects:dialog:missing unitypackages description")}
+				</p>
+				<ul className={"list-disc ml-4 mt-2"}>
+					{paths.map((path) => (
+						<li key={path} className={"break-all"}>
+							{path}
+						</li>
+					))}
+				</ul>
+			</div>
+			<DialogFooter>
+				<Button onClick={() => dialog.close()}>
+					{tc("general:button:close")}
+				</Button>
+			</DialogFooter>
+		</div>
 	);
-	dialog.close();
-	toastSuccess(tt("projects:toast:project created"));
-	await queryClient.invalidateQueries({
-		queryKey: ["environmentProjects"],
-	});
-	const projectPath = `${result.projectLocation}${pathSeparator()}${result.projectName}`;
-	router.navigate({
-		to: "/projects/manage",
-		search: { projectPath },
-	});
 }
 
 function DialogBase({

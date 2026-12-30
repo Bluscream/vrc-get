@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import { assertNever } from "@/lib/assert-never";
 import type {
 	TauriBasePackageInfo,
@@ -12,6 +21,7 @@ import {
 	compareVersion,
 	toVersionString,
 } from "@/lib/version";
+import { isUpgradingMajorly } from "./-use-package-change";
 
 export type PackageLatestInfo =
 	| {
@@ -51,6 +61,7 @@ export interface PackageRowInfo {
 	};
 	latest: PackageLatestInfo;
 	stableLatest: PackageLatestInfo;
+	nonBreakingStableLatest: PackageLatestInfo;
 	changelogUrl: null | UrlInfo;
 	documentationUrl: null | UrlInfo;
 }
@@ -160,6 +171,7 @@ export function combinePackagesAndProjectDetails(
 					installed: null,
 					latest: { status: "none" },
 					stableLatest: { status: "none" },
+					nonBreakingStableLatest: { status: "none" },
 					changelogUrl: null,
 					documentationUrl: null,
 				}),
@@ -284,39 +296,8 @@ export function combinePackagesAndProjectDetails(
 				hasUnityIncompatibleLatest,
 			};
 
-			function findFirstStable(
-				values: IterableIterator<TauriPackage>,
-			): TauriPackage | null {
-				for (const pkg of values) {
-					if (pkg.version.pre === "") return pkg;
-				}
-				return null;
-			}
-
-			const stableLatest = findFirstStable(value.unityCompatible.values());
-
-			if (stableLatest != null) {
-				let hasUnityIncompatibleLatest = false;
-
-				const incompatibleLatestPackage = findFirstStable(
-					value.unityIncompatible.values(),
-				);
-				if (
-					incompatibleLatestPackage &&
-					compareVersion(
-						stableLatest.version,
-						incompatibleLatestPackage.version,
-					) < 0
-				) {
-					hasUnityIncompatibleLatest = true;
-				}
-
-				value.stableLatest = {
-					status: "contains",
-					pkg: stableLatest,
-					hasUnityIncompatibleLatest,
-				};
-			}
+			value.stableLatest = findStableLatest(value);
+			value.nonBreakingStableLatest = value.stableLatest;
 		}
 	}
 
@@ -372,6 +353,23 @@ export function combinePackagesAndProjectDetails(
 							packageRowInfo.stableLatest.hasUnityIncompatibleLatest,
 					};
 				}
+			}
+
+			const nonBreakingStableLatest = findStableLatest(
+				packageRowInfo,
+				(candidate) =>
+					!isUpgradingMajorly(pkg.name, pkg.version, candidate.version),
+			);
+			if (
+				nonBreakingStableLatest.status !== "none" &&
+				compareVersion(pkg.version, nonBreakingStableLatest.pkg.version) < 0
+			) {
+				packageRowInfo.nonBreakingStableLatest = {
+					...nonBreakingStableLatest,
+					status: "upgradable",
+				};
+			} else {
+				packageRowInfo.nonBreakingStableLatest = nonBreakingStableLatest;
 			}
 		}
 	}
@@ -441,6 +439,34 @@ export function combinePackagesAndProjectDetails(
 	});
 
 	return asArray;
+}
+
+// unityCompatible and unityIncompatible must be sorted from newest to oldest
+function findStableLatest(
+	row: PackageRowInfo,
+	filter: (pkg: TauriPackage) => boolean = () => true,
+): PackageLatestInfo {
+	function findFirstStable(
+		values: IterableIterator<TauriPackage>,
+	): TauriPackage | null {
+		for (const pkg of values) {
+			if (pkg.version.pre === "" && filter(pkg)) return pkg;
+		}
+		return null;
+	}
+
+	const latest = findFirstStable(row.unityCompatible.values());
+	if (latest == null) return { status: "none" };
+
+	const incompatibleLatest = findFirstStable(row.unityIncompatible.values());
+
+	return {
+		status: "contains",
+		pkg: latest,
+		hasUnityIncompatibleLatest:
+			incompatibleLatest != null &&
+			compareVersion(latest.version, incompatibleLatest.version) < 0,
+	};
 }
 
 function setUrlInfo<K extends string>(

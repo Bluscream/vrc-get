@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::environment::REPO_CACHE_FOLDER;
 use crate::io::{DefaultEnvironmentIo, DefaultProjectIo, IoTrait, TokioFile};
 use crate::repository::LocalCachedRepository;
@@ -73,7 +82,17 @@ impl<T: HttpClient> crate::PackageInstaller for PackageInstaller<'_, T> {
                 Ok(())
             }
             PackageInfoInner::Local(_, path) => {
-                crate::utils::copy_recursive(self.io, path.into(), io, dest_dir.into()).await?;
+                if let Err(e) =
+                    crate::utils::copy_recursive(self.io, path.into(), io, dest_dir.into()).await
+                {
+                    log::debug!(
+                        "Error occurred while copying local package {}@{}: {e}",
+                        package.name(),
+                        package.version(),
+                    );
+                    let _ = io.remove_dir_all(dest_dir).await;
+                    return Err(e);
+                }
                 Ok(())
             }
         }

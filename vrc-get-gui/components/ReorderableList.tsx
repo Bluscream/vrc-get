@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import { ArrowDown, ArrowUp, CircleMinus, CirclePlus } from "lucide-react";
 import type React from "react";
 import {
@@ -16,14 +25,7 @@ const idSymbol: unique symbol = Symbol("IdSymbol");
 export type ReorderableListId = { [idSymbol]: number; toString: () => string };
 
 type NonFunction =
-	| string
-	| number
-	| boolean
-	| null
-	| undefined
-	| symbol
-	| bigint
-	| object;
+	string | number | boolean | null | undefined | symbol | bigint | object;
 
 type AddOptions = { after: ReorderableListId } | { before: ReorderableListId };
 

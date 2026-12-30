@@ -1,8 +1,18 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::commands::prelude::*;
-use crate::config::UnityHubAccessMethod;
+use crate::config::{Libxml2MissingAction, UnityHubAccessMethod};
 use crate::logging::LogLevel;
 
 #[tauri::command]
@@ -65,6 +75,7 @@ pub async fn environment_set_project_sorting(
 pub enum SetupPages {
     Appearance,
     UnityHub,
+    Unity,
     ProjectPath,
     Backups,
     SystemSetting,
@@ -78,6 +89,7 @@ impl SetupPages {
             SetupPages::ProjectPath => 0x00000004,
             SetupPages::Backups => 0x00000008,
             SetupPages::SystemSetting => 0x00000010,
+            SetupPages::Unity => 0x00000020,
         }
     }
 
@@ -91,6 +103,7 @@ impl SetupPages {
             &[
                 SetupPages::Appearance,
                 SetupPages::UnityHub,
+                SetupPages::Unity,
                 SetupPages::ProjectPath,
                 SetupPages::Backups,
             ]
@@ -98,6 +111,7 @@ impl SetupPages {
             &[
                 SetupPages::Appearance,
                 SetupPages::UnityHub,
+                SetupPages::Unity,
                 SetupPages::ProjectPath,
                 SetupPages::Backups,
                 SetupPages::SystemSetting,
@@ -105,10 +119,22 @@ impl SetupPages {
         }
     }
 
+    pub fn all_pages() -> &'static [SetupPages] {
+        &[
+            SetupPages::Appearance,
+            SetupPages::UnityHub,
+            SetupPages::Unity,
+            SetupPages::ProjectPath,
+            SetupPages::Backups,
+            SetupPages::SystemSetting,
+        ]
+    }
+
     pub fn path(self) -> &'static str {
         match self {
             SetupPages::Appearance => "/setup/appearance/",
             SetupPages::UnityHub => "/setup/unity-hub/",
+            SetupPages::Unity => "/setup/unity/",
             SetupPages::ProjectPath => "/setup/project-path/",
             SetupPages::Backups => "/setup/backups/",
             SetupPages::SystemSetting => "/setup/system-setting/",
@@ -119,12 +145,11 @@ impl SetupPages {
 #[tauri::command]
 #[specta::specta]
 pub async fn environment_get_finished_setup_pages(
-    app: AppHandle,
     config: State<'_, GuiConfigState>,
 ) -> Result<Vec<SetupPages>, RustError> {
     let setup_process_progress = config.get().setup_process_progress;
 
-    Ok(SetupPages::pages(&app)
+    Ok(SetupPages::all_pages()
         .iter()
         .copied()
         .filter(|page| page.is_finished(setup_process_progress))
@@ -240,6 +265,30 @@ pub async fn environment_set_unity_hub_access_method(
 ) -> Result<(), RustError> {
     let mut config = config.load_mut().await?;
     config.unity_hub_access_method = unity_hub_access_method;
+    config.save().await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_libxml2_missing_action(
+    config: State<'_, GuiConfigState>,
+    libxml2_missing_action: Libxml2MissingAction,
+) -> Result<(), RustError> {
+    let mut config = config.load_mut().await?;
+    config.libxml2_missing_action = libxml2_missing_action;
+    config.save().await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_unity_environment_variables(
+    config: State<'_, GuiConfigState>,
+    unity_environment_variables: IndexMap<String, String>,
+) -> Result<(), RustError> {
+    let mut config = config.load_mut().await?;
+    config.unity_environment_variables = unity_environment_variables;
     config.save().await?;
     Ok(())
 }

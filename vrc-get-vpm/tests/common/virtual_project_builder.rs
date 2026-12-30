@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use super::get_temp_path;
 use indexmap::IndexMap;
 use serde_json::json;
@@ -90,6 +99,13 @@ impl VirtualProjectBuilder {
     #[track_caller]
     pub fn build(&self) -> impl Future<Output = std::io::Result<UnityProject>> {
         self.build_impl(get_temp_path("test_projects"))
+    }
+
+    /// Builds the project at the path for the name instead of the caller's line,
+    /// for the tests building projects at the same line concurrently.
+    pub fn build_named(&self, name: &str) -> impl Future<Output = std::io::Result<UnityProject>> {
+        let path = format!("test_projects/{}_{name}", env!("CARGO_CRATE_NAME"));
+        self.build_impl(Path::new(env!("CARGO_TARGET_TMPDIR")).join(path))
     }
 
     async fn build_impl(&self, project_path: PathBuf) -> std::io::Result<UnityProject> {

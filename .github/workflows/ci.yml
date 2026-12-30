@@ -53,9 +53,7 @@ jobs:
             rustflags: "-C target-feature=+crt-static"
             run-test: false
           - triple: x86_64-apple-darwin
-            on: macos-latest
-            # Arm64 runner on macOS is not available for open source repositories with macos-14!
-            # https://github.blog/changelog/2024-01-30-github-actions-introducing-the-new-m1-macos-runner-available-to-open-source/
+            on: macos-26-intel
           - triple: aarch64-apple-darwin
             on: macos-latest
         triple:
@@ -106,10 +104,10 @@ jobs:
             target/${{ matrix.triple }}/debug/vrc-get*
             target/${{ matrix.triple }}/debug/libvrc-get*
       - name: Build tests
-        run: cargo build --tests --target ${{ matrix.triple }} -p vrc-get -p vrc-get-vpm
+        run: cargo build --tests --target ${{ matrix.triple }} -p vrc-get -p vrc-get-vpm --features experimental-project-management,experimental-unity-management
       - name: Run tests
         if: ${{ matrix.run-test }}
-        run: cargo test --verbose --target ${{ matrix.triple }} -p vrc-get -p vrc-get-vpm
+        run: cargo test --verbose --target ${{ matrix.triple }} -p vrc-get -p vrc-get-vpm --features experimental-project-management,experimental-unity-management
       - name: Check binary is statically linked
         shell: bash
         if: ${{ matrix.static-linked }}

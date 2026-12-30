@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 /**
  * This file is used to generate a JSON file containing the licenses of all the dependencies.
  */
@@ -137,6 +146,15 @@ async function buildLicenseJson(rootDir: string): Promise<string> {
 		url: "https://fonts.google.com/specimen/Anton",
 		licenseId: "OFL-1.1",
 		licenseText: await readFile("third-party/Anton-Regular-OFL.txt", "utf-8"),
+	});
+
+	// libxml2.so.2 bundled for Unity on Linux, with the libxml2-bundled feature
+	addPackageToLicenses({
+		name: "libxml2",
+		version: "2.13.9",
+		url: "https://gitlab.gnome.org/GNOME/libxml2",
+		licenseId: "MIT",
+		licenseText: await readFile("third-party/libxml2-Copyright.txt", "utf-8"),
 	});
 
 	// The logo

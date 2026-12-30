@@ -1,25 +1,42 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 
 use crate::commands::DEFAULT_UNITY_ARGUMENTS;
 use crate::commands::prelude::*;
-use crate::config::UnityHubAccessMethod;
+use crate::config::{Libxml2MissingAction, UnityHubAccessMethod};
 use crate::utils::{default_project_path, find_existing_parent_dir_or_home, project_backup_path};
+use indexmap::IndexMap;
 use log::info;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn;
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
-use vrc_get_vpm::environment::{VccDatabaseConnection, find_unity_hub};
+use vrc_get_vpm::environment::{
+    SyncWithLitedbMode, VccDatabaseConnection, find_unity_cli, find_unity_hub,
+};
 use vrc_get_vpm::io::DefaultEnvironmentIo;
-use vrc_get_vpm::{VRCHAT_RECOMMENDED_2022_UNITY, VRCHAT_RECOMMENDED_2022_UNITY_HUB_LINK};
+use vrc_get_vpm::{
+    VRCHAT_RECOMMENDED_2022_UNITY, VRCHAT_RECOMMENDED_2022_UNITY_HUB_LINK,
+    VRCHAT_RECOMMENDED_6000_0_UNITY, VRCHAT_RECOMMENDED_6000_0_UNITY_HUB_LINK,
+};
 
 #[derive(Serialize, specta::Type)]
 pub struct TauriUnityVersions {
     unity_paths: Vec<(String, String, bool)>,
     recommended_version: String,
     install_recommended_version_link: String,
+    recommended_6000_0_version: String,
+    install_recommended_6000_0_version_link: String,
 }
 
 #[tauri::command]
@@ -45,6 +62,9 @@ pub async fn environment_unity_versions(
         unity_paths,
         recommended_version: VRCHAT_RECOMMENDED_2022_UNITY.to_string(),
         install_recommended_version_link: VRCHAT_RECOMMENDED_2022_UNITY_HUB_LINK.to_string(),
+        recommended_6000_0_version: VRCHAT_RECOMMENDED_6000_0_UNITY.to_string(),
+        install_recommended_6000_0_version_link: VRCHAT_RECOMMENDED_6000_0_UNITY_HUB_LINK
+            .to_string(),
     })
 }
 
@@ -53,16 +73,50 @@ pub struct TauriEnvironmentSettings {
     default_project_path: String,
     project_backup_path: String,
     unity_hub: String,
+    unity_cli: Option<String>,
     unity_paths: Vec<(String, String, bool)>,
     show_prerelease_packages: bool,
+    use_official_repository: bool,
+    use_curated_repository: bool,
     backup_format: String,
     release_channel: String,
     use_alcom_for_vcc_protocol: bool,
     default_unity_arguments: Option<Vec<String>>,
+    unity_environment_variables: IndexMap<String, String>,
     gui_animation: bool,
     gui_compact: bool,
     unity_hub_access_method: UnityHubAccessMethod,
     exclude_vpm_packages_from_backup: bool,
+    project_list_sync_mode: TauriSyncWithLitedbMode,
+    libxml2_missing_action: Libxml2MissingAction,
+    libxml2_bundled_available: bool,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, specta::Type)]
+pub enum TauriSyncWithLitedbMode {
+    ProjectsUnion,
+    AskForUser,
+    TrustLitedb,
+}
+
+impl From<SyncWithLitedbMode> for TauriSyncWithLitedbMode {
+    fn from(mode: SyncWithLitedbMode) -> Self {
+        match mode {
+            SyncWithLitedbMode::ProjectsUnion => TauriSyncWithLitedbMode::ProjectsUnion,
+            SyncWithLitedbMode::AskForUser => TauriSyncWithLitedbMode::AskForUser,
+            SyncWithLitedbMode::TrustLitedb => TauriSyncWithLitedbMode::TrustLitedb,
+        }
+    }
+}
+
+impl From<TauriSyncWithLitedbMode> for SyncWithLitedbMode {
+    fn from(mode: TauriSyncWithLitedbMode) -> Self {
+        match mode {
+            TauriSyncWithLitedbMode::ProjectsUnion => SyncWithLitedbMode::ProjectsUnion,
+            TauriSyncWithLitedbMode::AskForUser => SyncWithLitedbMode::AskForUser,
+            TauriSyncWithLitedbMode::TrustLitedb => SyncWithLitedbMode::TrustLitedb,
+        }
+    }
 }
 
 #[tauri::command]
@@ -76,15 +130,20 @@ pub async fn environment_get_settings(
     let release_channel;
     let use_alcom_for_vcc_protocol;
     let default_unity_arguments;
+    let unity_environment_variables;
     let unity_paths;
     let unity_hub;
     let default_project_path;
     let project_backup_path;
     let show_prerelease_packages;
+    let use_official_repository;
+    let use_curated_repository;
     let gui_animation;
     let gui_compact;
     let unity_hub_access_method;
     let exclude_vpm_packages_from_backup;
+    let libxml2_missing_action;
+    let project_list_sync_mode;
 
     {
         let config = config.get();
@@ -92,10 +151,12 @@ pub async fn environment_get_settings(
         release_channel = config.release_channel.to_string();
         use_alcom_for_vcc_protocol = config.use_alcom_for_vcc_protocol;
         default_unity_arguments = config.default_unity_arguments.clone();
+        unity_environment_variables = config.unity_environment_variables.clone();
         gui_animation = config.gui_animation;
         gui_compact = config.gui_compact;
         unity_hub_access_method = config.unity_hub_access_method;
         exclude_vpm_packages_from_backup = config.exclude_vpm_packages_from_backup;
+        libxml2_missing_action = config.libxml2_missing_action;
     }
 
     {
@@ -122,24 +183,36 @@ pub async fn environment_get_settings(
         default_project_path = crate::utils::default_project_path(&mut settings).to_string();
         project_backup_path = crate::utils::project_backup_path(&mut settings).to_string();
         show_prerelease_packages = settings.show_prerelease_packages();
+        project_list_sync_mode = settings.project_list_sync_mode().into();
+        use_official_repository = !settings.ignore_official_repository();
+        use_curated_repository = !settings.ignore_curated_repository();
 
         settings.save().await?;
     }
+
+    let unity_cli = find_unity_cli(io.inner()).await?;
 
     Ok(TauriEnvironmentSettings {
         default_project_path,
         project_backup_path,
         unity_hub,
+        unity_cli,
         unity_paths,
         show_prerelease_packages,
+        use_official_repository,
+        use_curated_repository,
         backup_format,
         release_channel,
         use_alcom_for_vcc_protocol,
         default_unity_arguments,
+        unity_environment_variables,
         gui_animation,
         gui_compact,
         unity_hub_access_method,
         exclude_vpm_packages_from_backup,
+        project_list_sync_mode,
+        libxml2_missing_action,
+        libxml2_bundled_available: crate::unity_dependency::libxml2::bundled_available(),
     })
 }
 
@@ -402,6 +475,38 @@ pub async fn environment_set_show_prerelease_packages(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn environment_set_use_official_repository(
+    io: State<'_, DefaultEnvironmentIo>,
+    settings: State<'_, SettingsState>,
+    packages: State<'_, PackagesState>,
+    value: bool,
+) -> Result<(), RustError> {
+    let mut settings = settings.load_mut(io.inner()).await?;
+    settings.set_ignore_official_repository(!value);
+    settings.save().await?;
+    packages.clear_cache();
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_use_curated_repository(
+    io: State<'_, DefaultEnvironmentIo>,
+    settings: State<'_, SettingsState>,
+    packages: State<'_, PackagesState>,
+    value: bool,
+) -> Result<(), RustError> {
+    let mut settings = settings.load_mut(io.inner()).await?;
+    settings.set_ignore_curated_repository(!value);
+    settings.save().await?;
+    packages.clear_cache();
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn environment_set_backup_format(
     config: State<'_, GuiConfigState>,
     backup_format: String,
@@ -482,5 +587,18 @@ pub async fn environment_set_default_unity_arguments(
     let mut config = config.load_mut().await?;
     config.default_unity_arguments = default_unity_arguments;
     config.save().await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_project_list_sync_mode(
+    settings: State<'_, SettingsState>,
+    io: State<'_, DefaultEnvironmentIo>,
+    project_list_sync_mode: TauriSyncWithLitedbMode,
+) -> Result<(), RustError> {
+    let mut settings = settings.load_mut(io.inner()).await?;
+    settings.set_project_list_sync_mode(project_list_sync_mode.into());
+    settings.save().await?;
     Ok(())
 }

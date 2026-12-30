@@ -22,10 +22,13 @@ export const commands = {
 	environmentProjectViewMode: () => __TAURI_INVOKE<string>("environment_project_view_mode"),
 	environmentSetProjectViewMode: (projectViewMode: string) => __TAURI_INVOKE<null>("environment_set_project_view_mode", { projectViewMode }),
 	environmentSetUnityHubAccessMethod: (unityHubAccessMethod: UnityHubAccessMethod) => __TAURI_INVOKE<null>("environment_set_unity_hub_access_method", { unityHubAccessMethod }),
+	environmentSetLibxml2MissingAction: (libxml2MissingAction: Libxml2MissingAction) => __TAURI_INVOKE<null>("environment_set_libxml2_missing_action", { libxml2MissingAction }),
+	environmentSetUnityEnvironmentVariables: (unityEnvironmentVariables: { [key in string]: string }) => __TAURI_INVOKE<null>("environment_set_unity_environment_variables", { unityEnvironmentVariables }),
 	environmentSetTemplateFavorite: (templateId: string, favorite: boolean) => __TAURI_INVOKE<null>("environment_set_template_favorite", { templateId, favorite }),
-	environmentProjects: () => __TAURI_INVOKE<TauriProject[]>("environment_projects"),
+	environmentProjects: () => __TAURI_INVOKE<TauriProjects>("environment_projects"),
+	environmentFixProjectListMismatch: (pathsToRestoreProjectsFromLitedb: string[], pathsToRestoreProjectsFromSqlite: string[], pathsToRemoveProjectsFromLitedb: string[], pathsToRemoveProjectsFromSqlite: string[]) => __TAURI_INVOKE<null>("environment_fix_project_list_mismatch", { pathsToRestoreProjectsFromLitedb, pathsToRestoreProjectsFromSqlite, pathsToRemoveProjectsFromLitedb, pathsToRemoveProjectsFromSqlite }),
 	environmentAddProjectWithPicker: () => __TAURI_INVOKE<TauriAddProjectWithPickerResult>("environment_add_project_with_picker"),
-	environmentRemoveProjectByPath: (projectPath: string, directory: boolean) => __TAURI_INVOKE<null>("environment_remove_project_by_path", { projectPath, directory }),
+	environmentRemoveProjectByPath: (projectPath: string, directory: boolean) => __TAURI_INVOKE<TauriRemoveProjectResult>("environment_remove_project_by_path", { projectPath, directory }),
 	environmentCopyProjectForMigration: (channel: string, sourcePath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project_for_migration", { channel, sourcePath }),
 	environmentCopyProject: (channel: string, sourcePath: string, newPath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project", { channel, sourcePath, newPath }),
 	environmentSetFavoriteProject: (projectPath: string, favorite: boolean) => __TAURI_INVOKE<null>("environment_set_favorite_project", { projectPath, favorite }),
@@ -65,14 +68,26 @@ export const commands = {
 	environmentListBackups: () => __TAURI_INVOKE<TauriBackupInfo[]>("environment_list_backups"),
 	environmentRestoreBackup: (channel: string, zipPath: string, customName: string | null) => __TAURI_INVOKE<AsyncCallResult<TauriRestoreBackupProgress, TauriRestoreResult>>("environment_restore_backup", { channel, zipPath, customName }),
 	environmentDeleteBackup: (backupPath: string) => __TAURI_INVOKE<null>("environment_delete_backup", { backupPath }),
-	environmentReadBackupMetadata: (backupPath: string) => __TAURI_INVOKE<AlcomBackupMetadata | null>("environment_read_backup_metadata", { backupPath }),
+	environmentReadBackupMetadata: (backupPath: string) => __TAURI_INVOKE<{
+	created_at: number,
+	alcom_version: string,
+	os: string,
+	project_name: string,
+	project_path: string,
+	unity_version: string | null,
+	vpm_dependencies: { [key in string]: string },
+	exclude_vpm_packages: boolean,
+} | null>("environment_read_backup_metadata", { backupPath }),
 	environmentSetShowPrereleasePackages: (value: boolean) => __TAURI_INVOKE<null>("environment_set_show_prerelease_packages", { value }),
+	environmentSetUseOfficialRepository: (value: boolean) => __TAURI_INVOKE<null>("environment_set_use_official_repository", { value }),
+	environmentSetUseCuratedRepository: (value: boolean) => __TAURI_INVOKE<null>("environment_set_use_curated_repository", { value }),
 	environmentSetBackupFormat: (backupFormat: string) => __TAURI_INVOKE<null>("environment_set_backup_format", { backupFormat }),
 	environmentSetExcludeVpmPackagesFromBackup: (excludeVpmPackagesFromBackup: boolean) => __TAURI_INVOKE<null>("environment_set_exclude_vpm_packages_from_backup", { excludeVpmPackagesFromBackup }),
 	environmentSetReleaseChannel: (releaseChannel: string) => __TAURI_INVOKE<null>("environment_set_release_channel", { releaseChannel }),
 	environmentSetUseAlcomForVccProtocol: (useAlcomForVccProtocol: boolean) => __TAURI_INVOKE<null>("environment_set_use_alcom_for_vcc_protocol", { useAlcomForVccProtocol }),
 	environmentGetDefaultUnityArguments: () => __TAURI_INVOKE<string[]>("environment_get_default_unity_arguments"),
 	environmentSetDefaultUnityArguments: (defaultUnityArguments: string[] | null) => __TAURI_INVOKE<null>("environment_set_default_unity_arguments", { defaultUnityArguments }),
+	environmentSetProjectListSyncMode: (projectListSyncMode: TauriSyncWithLitedbMode) => __TAURI_INVOKE<null>("environment_set_project_list_sync_mode", { projectListSyncMode }),
 	environmentExportTemplate: (id: string) => __TAURI_INVOKE<null>("environment_export_template", { id }),
 	environmentGetAlcomTemplate: (id: string) => __TAURI_INVOKE<TauriAlcomTemplate>("environment_get_alcom_template", { id }),
 	environmentPickUnityPackages: () => __TAURI_INVOKE<string[]>("environment_pick_unity_packages"),
@@ -85,17 +100,19 @@ export const commands = {
 	environmentIsLoadingFromUnityHubInProgress: () => __TAURI_INVOKE<boolean>("environment_is_loading_from_unity_hub_in_progress"),
 	environmentWaitForUnityHubUpdate: () => __TAURI_INVOKE<void>("environment_wait_for_unity_hub_update"),
 	projectDetails: (projectPath: string) => __TAURI_INVOKE<TauriProjectDetails>("project_details", { projectPath }),
-	projectInstallPackages: (projectPath: string, installs: ([string, string])[]) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_install_packages", { projectPath, installs }),
+	projectInstallPackages: (projectPath: string, installs: ([string, string])[], prereleasePreference: TauriPrereleasePreference) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_install_packages", { projectPath, installs, prereleasePreference }),
 	projectReinstallPackages: (projectPath: string, packageIds: string[]) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_reinstall_packages", { projectPath, packageIds }),
 	projectResolve: (projectPath: string) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_resolve", { projectPath }),
 	projectRemovePackages: (projectPath: string, names: string[]) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_remove_packages", { projectPath, names }),
 	projectApplyPendingChanges: (projectPath: string, changesVersion: number) => __TAURI_INVOKE<null>("project_apply_pending_changes", { projectPath, changesVersion }),
 	projectClearPendingChanges: () => __TAURI_INVOKE<null>("project_clear_pending_changes"),
-	projectMigrateProjectTo2022: (projectPath: string) => __TAURI_INVOKE<null>("project_migrate_project_to_2022", { projectPath }),
+	projectMigrateVrcUnity: (projectPath: string, version: TauriMigrateVrcUnityVersion) => __TAURI_INVOKE<null>("project_migrate_vrc_unity", { projectPath, version }),
 	projectCallUnityForMigration: (channel: string, projectPath: string, unityPath: string) => __TAURI_INVOKE<AsyncCallResult<string, TauriCallUnityForMigrationResult>>("project_call_unity_for_migration", { channel, projectPath, unityPath }),
 	projectMigrateProjectToVpm: (projectPath: string) => __TAURI_INVOKE<null>("project_migrate_project_to_vpm", { projectPath }),
 	projectOpenUnity: (projectPath: string, unityPath: string) => __TAURI_INVOKE<boolean>("project_open_unity", { projectPath, unityPath }),
 	projectIsUnityLaunching: (projectPath: string) => __TAURI_INVOKE<boolean>("project_is_unity_launching", { projectPath }),
+	projectUnityStatus: (projectPath: string) => __TAURI_INVOKE<TauriUnityProjectStatus>("project_unity_status", { projectPath }),
+	projectBringUnityToFront: (projectPath: string) => __TAURI_INVOKE<TauriUnityWindowActionResult>("project_bring_unity_to_front", { projectPath }),
 	/**
 	 *  Asks the Unity Editor(s) opened for the specified project to quit gracefully,
 	 *  giving Unity the chance to save and shut down cleanly.
@@ -110,11 +127,17 @@ export const commands = {
 	 *  [`project_close_unity`] did not take effect.
 	 */
 	projectKillUnity: (projectPath: string) => __TAURI_INVOKE<boolean>("project_kill_unity", { projectPath }),
-	projectCreateBackup: (channel: string, projectPath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCreateBackupProgress, null>>("project_create_backup", { channel, projectPath }),
+	projectCreateBackup: (channel: string, projectPath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCreateBackupProgress, TauriCreateBackupResult>>("project_create_backup", { channel, projectPath }),
 	projectGetCustomUnityArgs: (projectPath: string) => __TAURI_INVOKE<string[] | null>("project_get_custom_unity_args", { projectPath }),
 	projectSetCustomUnityArgs: (projectPath: string, args: string[] | null) => __TAURI_INVOKE<boolean>("project_set_custom_unity_args", { projectPath, args }),
 	projectGetUnityPath: (projectPath: string) => __TAURI_INVOKE<string | null>("project_get_unity_path", { projectPath }),
 	projectSetUnityPath: (projectPath: string, unityPath: string | null) => __TAURI_INVOKE<boolean>("project_set_unity_path", { projectPath, unityPath }),
+	projectSetDisplayName: (projectPath: string, displayName: string) => __TAURI_INVOKE<boolean>("project_set_display_name", { projectPath, displayName }),
+	projectClearDisplayName: (projectPath: string) => __TAURI_INVOKE<boolean>("project_clear_display_name", { projectPath }),
+	unityDependencyCheck: (unityPath: string, unityVersion: string | null, batchMode: boolean) => __TAURI_INVOKE<{ type: "Rosetta" } | { type: "Libxml2"; solutions: Libxml2Solution[] } | null>("unity_dependency_check", { unityPath, unityVersion, batchMode }),
+	unityDependencyInstallRosetta: () => __TAURI_INVOKE<null>("unity_dependency_install_rosetta"),
+	unityDependencySaveLibxml2DebPackage: () => __TAURI_INVOKE<SavedLibxml2Package>("unity_dependency_save_libxml2_deb_package"),
+	unityDependencySaveLibxml2RpmPackage: () => __TAURI_INVOKE<SavedLibxml2Package>("unity_dependency_save_libxml2_rpm_package"),
 	utilOpen: (path: string, ifNotExists: OpenOptions) => __TAURI_INVOKE<null>("util_open", { path, ifNotExists }),
 	utilOpenUrl: (url: string) => __TAURI_INVOKE<null>("util_open_url", { url }),
 	utilOpenUrlNocheck: (url: string) => __TAURI_INVOKE<null>("util_open_url_nocheck", { url }),
@@ -128,6 +151,7 @@ export const commands = {
 	update_description: string | null,
 	updater_disabled_messages: { [key in string]: string } | null,
 } | null>("util_check_for_update"),
+	utilCheckForUpdateBackground: () => __TAURI_INVOKE<string | null>("util_check_for_update_background"),
 	utilInstallAndUpgrade: (channel: string, version: number) => __TAURI_INVOKE<AsyncCallResult<InstallUpgradeProgress, null>>("util_install_and_upgrade", { channel, version }),
 	utilIsBadHostname: () => __TAURI_INVOKE<boolean>("util_is_bad_hostname"),
 	utilPickDirectory: (current: string) => __TAURI_INVOKE<TauriPickProjectDefaultPathResult>("util_pick_directory", { current }),
@@ -136,6 +160,10 @@ export const commands = {
 	url: string,
 	headers: { [key in string]: string },
 } | null>("deep_link_take_add_repository"),
+	deepLinkTakeImportRepositories: () => __TAURI_INVOKE<{
+	repositories: TauriRepositoryDescriptor[],
+	unparsable_lines: string[],
+} | null>("deep_link_take_import_repositories"),
 	deepLinkInstallVcc: () => __TAURI_INVOKE<void>("deep_link_install_vcc"),
 	deepLinkImportedClearNonToastedCount: () => __TAURI_INVOKE<number>("deep_link_imported_clear_non_toasted_count"),
 	deepLinkReduceImportedClearNonToastedCount: (reduce: number) => __TAURI_INVOKE<void>("deep_link_reduce_imported_clear_non_toasted_count", { reduce }),
@@ -171,13 +199,27 @@ export type GlobalInfo = {
 	defaultUnityArguments: string[],
 	vpmHomeFolder: string,
 	checkForUpdates: boolean,
+	setupPages: ([SetupPages, string])[],
 	shouldInstallDeepLink: boolean,
+	registersAlcomScheme: boolean,
 };
 
-// Errors that is expected to be handled on the GUI side
+/**  Errors that is expected to be handled on the GUI side */
 export type HandleableRustError = { type: "MissingDependencies"; dependencies: ([string, string])[] };
 
 export type InstallUpgradeProgress = { type: "DownloadProgress"; received: number; total: number | null } | { type: "DownloadComplete" };
+
+/**  What to do when Unity needs libxml2.so.2 which is missing on Linux. */
+export type Libxml2MissingAction = 
+/**  Shows the dialog with the ways to fix */
+"Ask" | 
+/**  Launches Unity with the libxml2.so.2 bundled with ALCOM */
+"UseBundled" | 
+/**  Launches Unity without doing anything */
+"Ignore";
+
+/**  Ways to fix the missing libxml2.so.2, in the recommended order. */
+export type Libxml2Solution = { type: "PacmanLibxml2Legacy" } | { type: "DnfCompatPackage"; package: string } | { type: "DebPackage" } | { type: "RpmPackage" } | { type: "ManualSymlink"; command: string } | { type: "Bundled" };
 
 export type LocalizableRustError = {
 	id: string,
@@ -204,11 +246,20 @@ export type LogEntry_Serialize = {
 
 export type LogLevel = "Error" | "Warn" | "Info" | "Debug" | "Trace";
 
+export type MissingUnityDependency = { type: "Rosetta" } | { type: "Libxml2"; solutions: Libxml2Solution[] };
+
 export type OpenOptions = "ErrorIfNotExists" | "CreateFolderIfNotExists" | "OpenParentIfNotExists";
 
-export type RustError = { type: "Unrecoverable"; message: string } | { type: "Localizable" } & (LocalizableRustError) | { type: "Handleable"; message: string; body: HandleableRustError };
+export type RustError = ({ type: "Unrecoverable"; message: string }) & { body?: never } | {
+	type: "Localizable",
+} & LocalizableRustError | { type: "Handleable"; message: string; body: HandleableRustError };
 
-export type SetupPages = "Appearance" | "UnityHub" | "ProjectPath" | "Backups" | "SystemSetting";
+export type SavedLibxml2Package = {
+	path: string,
+	install_command: string,
+};
+
+export type SetupPages = "Appearance" | "UnityHub" | "Unity" | "ProjectPath" | "Backups" | "SystemSetting";
 
 export type TauriAddProjectWithPickerResult = "NoFolderSelected" | "InvalidSelection" | "AlreadyAdded" | "Successful";
 
@@ -224,41 +275,22 @@ export type TauriAlcomTemplate = {
 	unity_packages: string[],
 };
 
-export type AlcomSystemInfo = {
-	os: string,
-	arch: string,
-};
-
-export type AlcomBackupSettings = {
-	backup_format: string,
-	exclude_vpm_packages_from_backup: boolean,
-};
-
-export type AlcomPackageInfo = {
-	name: string,
-	version: string,
-};
-
-export type AlcomBackupMetadata = {
-	version: number,
-	created_at: number,
-	created_at_iso: string,
-	alcom_version: string,
-	project_name: string,
-	project_path: string,
-	backup_path: string,
-	unity_version: string | null,
-	vpm_dependencies: { [key in string]: string },
-	installed_packages: AlcomPackageInfo[],
-	system_info: AlcomSystemInfo,
-	settings: AlcomBackupSettings,
-};
-
 export type TauriBackupInfo = {
 	file_name: string,
 	path: string,
 	size_bytes: number,
 	last_modified: number,
+};
+
+export type TauriBackupMetadata = {
+	created_at: number,
+	alcom_version: string,
+	os: string,
+	project_name: string,
+	project_path: string,
+	unity_version: string | null,
+	vpm_dependencies: { [key in string]: string },
+	exclude_vpm_packages: boolean,
 };
 
 export type TauriBasePackageInfo = {
@@ -298,7 +330,11 @@ export type TauriCreateBackupProgress = {
 	bytes_per_sec?: number,
 };
 
-export type TauriCreateProjectResult = "AlreadyExists" | "TemplateNotFound" | "Successful";
+export type TauriCreateBackupResult = {
+	backup_path: string,
+};
+
+export type TauriCreateProjectResult = { type: "Successful" } | { type: "MissingUnityPackages"; paths: string[] };
 
 export type TauriDownloadRepository = { type: "BadUrl" } | { type: "Duplicated"; reason: TauriDuplicatedReason; duplicated_name: string } | { type: "DownloadError"; message: string } | { type: "Success"; value: TauriRemoteRepositoryInfo };
 
@@ -308,16 +344,23 @@ export type TauriEnvironmentSettings = {
 	default_project_path: string,
 	project_backup_path: string,
 	unity_hub: string,
+	unity_cli: string | null,
 	unity_paths: ([string, string, boolean])[],
 	show_prerelease_packages: boolean,
+	use_official_repository: boolean,
+	use_curated_repository: boolean,
 	backup_format: string,
 	release_channel: string,
 	use_alcom_for_vcc_protocol: boolean,
 	default_unity_arguments: string[] | null,
+	unity_environment_variables: { [key in string]: string },
 	gui_animation: boolean,
 	gui_compact: boolean,
 	unity_hub_access_method: UnityHubAccessMethod,
 	exclude_vpm_packages_from_backup: boolean,
+	project_list_sync_mode: TauriSyncWithLitedbMode,
+	libxml2_missing_action: Libxml2MissingAction,
+	libxml2_bundled_available: boolean,
 };
 
 export type TauriImportDuplicated = TauriImportDuplicated_Serialize | TauriImportDuplicated_Deserialize;
@@ -342,7 +385,9 @@ export type TauriImportDuplicated_Serialize = {
 	data: string,
 };
 
-export type TauriImportRepositoryPickResult = { type: "NoFilePicked" } | { type: "ParsedRepositories"; repositories: TauriRepositoryDescriptor[]; unparsable_lines: string[] };
+export type TauriImportRepositoryPickResult = { type: "NoFilePicked" } | {
+	type: "ParsedRepositories",
+} & TauriParsedRepositories;
 
 export type TauriImportTemplateResult = TauriImportTemplateResult_Serialize | TauriImportTemplateResult_Deserialize;
 
@@ -356,9 +401,11 @@ export type TauriImportTemplateResult_Serialize = {
 	duplicates: TauriImportDuplicated_Serialize[],
 };
 
+export type TauriMigrateVrcUnityVersion = "2022" | "6000.0";
+
 export type TauriPackage = {
 	source: TauriPackageSource,
-} & (TauriBasePackageInfo);
+} & TauriBasePackageInfo;
 
 export type TauriPackageChange = ({ InstallNew: TauriBasePackageInfo }) & { Remove?: never } | ({ Remove: TauriRemoveReason }) & { InstallNew?: never };
 
@@ -367,12 +414,22 @@ export type TauriPackageSource = "LocalUser" | { Remote: {
 	display_name: string,
 } };
 
+export type TauriParsedRepositories = {
+	repositories: TauriRepositoryDescriptor[],
+	unparsable_lines: string[],
+};
+
+export type TauriPartialProject = {
+	path: string,
+};
+
 export type TauriPendingProjectChanges = {
 	changes_version: number,
 	package_changes: ([string, TauriPackageChange])[],
 	remove_legacy_files: string[],
 	remove_legacy_folders: string[],
 	conflicts: ([string, TauriConflictInfo])[],
+	skipped_missing: ([string, string])[],
 };
 
 export type TauriPickProjectBackupPathResult = { type: "NoFolderSelected" } | { type: "InvalidSelection" } | { type: "Successful" };
@@ -385,6 +442,8 @@ export type TauriPickUnityPackageResult = { type: "NoFolderSelected" } | { type:
 
 export type TauriPickUnityResult = "NoFolderSelected" | "InvalidSelection" | "AlreadyAdded" | "Successful";
 
+export type TauriPrereleasePreference = "followSettings" | "stable" | "prerelease";
+
 export type TauriProject = {
 	name: string,
 	path: string,
@@ -393,9 +452,10 @@ export type TauriProject = {
 	unity_revision: string | null,
 	last_modified: number,
 	created_at: number,
+	display_name: string | null,
 	favorite: boolean,
 	is_exists: boolean,
-	is_valid: boolean | null,
+	is_valid: boolean,
 };
 
 export type TauriProjectCreationInformation = {
@@ -413,6 +473,7 @@ export type TauriProjectDetails = {
 	unity_revision: string | null,
 	installed_packages: ([string, TauriBasePackageInfo])[],
 	should_resolve: boolean,
+	display_name: string | null,
 };
 
 export type TauriProjectDirCheckResult = "InvalidNameForFolderName" | "MayCompatibilityProblem" | "WideChar" | "AlreadyExists" | "Ok";
@@ -429,12 +490,20 @@ export type TauriProjectTemplateInfo = {
 
 export type TauriProjectType = "Unknown" | "LegacySdk2" | "LegacyWorlds" | "LegacyAvatars" | "UpmWorlds" | "UpmAvatars" | "UpmStarter" | "Worlds" | "Avatars" | "VpmStarter";
 
+export type TauriProjects = {
+	projects: TauriProject[],
+	only_in_vcc: TauriPartialProject[],
+	only_in_vrc_get: TauriPartialProject[],
+};
+
 export type TauriRemoteRepositoryInfo = {
 	display_name: string,
 	id: string,
 	url: string,
 	packages: TauriBasePackageInfo[],
 };
+
+export type TauriRemoveProjectResult = { type: "Successful" } | { type: "DirectoryRemovalFailed"; message: string };
 
 export type TauriRemoveReason = "Requested" | "Legacy" | "Unused";
 
@@ -443,6 +512,8 @@ export type TauriRepositoriesInfo = {
 	hidden_user_repositories: string[],
 	hide_local_user_packages: boolean,
 	show_prerelease_packages: boolean,
+	use_official_repository: boolean,
+	use_curated_repository: boolean,
 };
 
 export type TauriRepositoryDescriptor = {
@@ -450,11 +521,40 @@ export type TauriRepositoryDescriptor = {
 	headers: { [key in string]: string },
 };
 
+export type TauriRestoreBackupProgress = {
+	total: number,
+	proceed: number,
+	last_proceed: string,
+	read_bytes?: number,
+	total_bytes?: number,
+	bytes_per_sec?: number,
+};
+
+export type TauriRestoreResult = {
+	dest_path: string,
+	should_resolve: boolean,
+	pending_changes: TauriPendingProjectChanges | null,
+	missing_dependencies: string[],
+};
+
+export type TauriSyncWithLitedbMode = "ProjectsUnion" | "AskForUser" | "TrustLitedb";
+
+export type TauriUnityProjectStatus = {
+	status: TauriUnityProjectStatusKind,
+	can_bring_to_front: boolean,
+};
+
+export type TauriUnityProjectStatusKind = "Closed" | "Opening" | "Open";
+
 export type TauriUnityVersions = {
 	unity_paths: ([string, string, boolean])[],
 	recommended_version: string,
 	install_recommended_version_link: string,
+	recommended_6000_0_version: string,
+	install_recommended_6000_0_version_link: string,
 };
+
+export type TauriUnityWindowActionResult = "BroughtToFront" | "FailedToBringToFront" | "WindowNotFound" | "Unsupported";
 
 export type TauriUpdatedRealProjectInfo = {
 	path: string,
@@ -462,6 +562,7 @@ export type TauriUpdatedRealProjectInfo = {
 	project_type: TauriProjectType,
 	unity: string,
 	unity_revision: string | null,
+	display_name: string | null,
 };
 
 export type TauriUserPackage = {
@@ -490,10 +591,12 @@ export type TauriVersion = {
 };
 
 export type UnityHubAccessMethod = 
-// Reads config files of Unity Hub
+/**  Reads config files of Unity Hub */
 "ReadConfig" | 
-// Launches headless Unity Hub in background
-"CallHub";
+/**  Launches headless Unity Hub in background */
+"CallHub" | 
+/**  Calls the standalone Unity CLI */
+"CallCli";
 
 export type UpdaterStatus = 
 /**
@@ -525,21 +628,4 @@ export type UpdaterStatus =
  *  `VRC_GET_GUI_UPDATER_UPDATE_SUGGESTION_MESSAGE` environment variable at build time.
  */
 "UpdaterDisabled";
-
-export type TauriRestoreBackupProgress = {
-	total: number,
-	proceed: number,
-	last_proceed: string,
-	read_bytes?: number,
-	total_bytes?: number,
-	bytes_per_sec?: number,
-};
-
-export type TauriRestoreResult = {
-	dest_path: string,
-	should_resolve: boolean,
-	pending_changes: TauriPendingProjectChanges | null,
-	missing_dependencies: string[],
-};
-
 

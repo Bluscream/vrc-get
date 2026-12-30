@@ -8,8 +8,94 @@ The format is based on [Keep a Changelog].
 
 ## [Unreleased]
 ### Added
+- Spanish localization [`#3099`](https://github.com/vrc-get/vrc-get/pull/3099)
+- Added Russian localization `#3120`
+- Project launch buttons now show when Unity is opening or running and can bring open Unity Editor windows to the foreground on Windows, macOS, and Linux. [`#3109`](https://github.com/vrc-get/vrc-get/pull/3109) `#3153`
+- `.alcomrepositories` file extension for list of repositories `#3275`
+  - This is exactly same as previous `repositories.txt` file, but with a distinct file extension for importing with double click.
+  - You still can import files without `.alcomrepositories` as before, and export as `.txt` file, but the default file extension is changed.
+- Unity CLI can now be used to load the list of Unity installations `#3137` `#3418`
+  - Unity CLI is an additional install on top of Unity Hub, so reading Unity Hub configuration files stays the default.
+  - Downgrading ALCOM after selecting this method resets the GUI settings, since older builds cannot read the new value.
+- The position of the main window is now reserved `#3316`
+  - This is not supported on Wayland since the position of windows is managed by the compositor.
+- VCC 2.5.0 Features compatibility
+  - This release adds Unity 6000.0 VRCSDK support. `#3336` `#3350`
+- `alcom://` URL scheme as an ALCOM-specific alias of `vcc://` `#3334`
+  - This is intended for repositories entirely depends on vrc-get extension of VPM.
+  - This is registered automatically on macOS, Windows, and linux package manager distributions.
+  - For AppImage, this is registered along with `vcc://` when you enable the URL scheme setting.
+- ALCOM now checks for updates in the background and shows available updates on the sidebar `#3408`
+- Button to upgrade packages without jumping major version `#3409` `#3427`
+- ALCOM now guides you to install Unity when no Unity is installed `#3415`
+  - A warning is shown on the sidebar, and a step to install Unity is added to the initial setup.
+  - You can install the Unity version recommended for VRChat with Unity Hub from there.
+- ALCOM now checks system dependencies that Unity needs before opening Unity
+  - Rosetta 2 on Apple Silicon Macs `#3417`
+    - Unity versions before 2022.3.63f1, 6000.0.50f1, and 6000.1.4f1 freeze while opening a project without Rosetta 2 instead of asking to install it.
+    - Unity migration checks every Unity version, since Unity cannot ask to install Rosetta 2 in batch mode.
+    - You can install Rosetta 2 from the dialog ALCOM shows.
+  - libxml2.so.2 on Linux `#3425` `#3463`
+    - Older Unity versions fail to start without libxml2.so.2, which recent distributions no longer ship by default.
+    - ALCOM shows the workarounds available on your system:
+      - Installing libxml2-legacy with pacman
+      - Installing a package that provides libxml2.so.2 with dnf, like libxml2_2.13 on Fedora
+      - A .deb or .rpm package that provides libxml2.so.2 as a symlink to libxml2.so.16
+      - libxml2.so.2 bundled with ALCOM
+      - A command to create the symlink
+    - libxml2.so.16 works as libxml2.so.2 since their ABIs are compatible, except for several removed legacy APIs that Unity does not use. This is why ALCOM may offer a symlink to libxml2.so.16 as a workaround.
+    - The bundled libxml2.so.2 has fewer features than the one distributions provide, so some native plugins for Unity might not work with it. Only official Unity Editor releases are known to work with it.
+    - You can choose to always use the bundled libxml2.so.2 or to always open Unity as-is in the settings.
+    - Package maintainers can choose which workarounds to offer with build options of `cargo xtask build-alcom`. See `--help` for details.
+- Allow search repositories by id, name or url. `#3461`
+- Added a setting to disable the built-in VRChat Official and Curated repositories. [`#3197`](https://github.com/vrc-get/vrc-get/pull/3197)
+- Environment variables for Unity launched from ALCOM `#3466`
+  - This is useful for Linux users to fix UI scaling of Unity on HiDPI displays.
+- `VRC_GET_VPM_PROFILE_DIR` environment variable to test against portable VCC `#3504`
 
 ### Changed
+- Updated GUI components to shadcn/ui New York style [`#3143`](https://github.com/vrc-get/vrc-get/pull/3143) `#3313`
+- Changed license of this project to MPL-2.0 `#3231`
+- Changed how the Project List is managed `#3184` `#3347` `#3353`
+  - Added a project list for ALCOM and logic to sync it with VCC's project list.
+  - Added a configuration option for the project list syncing mode.
+- Use display name from Unity Hub on the Project List `#2657`
+- Show the project name in the backup progress dialog and the remove project dialog `#3278`
+- Show the backup file name in the toast shown after creating a backup `#3279`
+- Reverted part of logic for MSIX version of Unity Hub, that are no longer necessary for Unity Hub 4.0 `#3321`
+  - ALCOM had support for sandboxed AppData, but Unity has disabled sandboxed AppData in Unity Hub 4.0.
+- VPM Repositories with invalid version name will be accepted `#3325`
+  - Package versions with invalid version names wll be ignored instead.
+- Improved how packages and their dependencies are installed, upgraded, and removed `#3358` `#3378` `#3379`
+  - Versions of packages no longer change unexpectedly when installing or upgrading packages.
+    - Other packages in your project are no longer downgraded, unless you downgrade the package that requires them.
+    - Packages are always installed with the version you selected.
+    - You'll see a version conflict instead if those versions don't work together.
+  - You'll see fewer version conflicts.
+    - If some version of a dependency works with all packages in your project, that version is installed instead of the newest one.
+    - Conflicts with packages that are removed together as unused are no longer reported.
+  - Installed packages are kept more consistent with what your project requires.
+    - Packages you don't need are no longer installed or reinstalled when installing packages.
+    - Packages are no longer removed as unused while another package in your project still requires them.
+    - Dependencies of the removed package are now removed even if another package still requires the removed package.
+  - Installing multiple packages at once no longer skips a package installed as an unlocked package.
+  - Versions that work with the Unity version of your project are preferred, even if they conflict with other packages.
+    - For example, VRChat SDK 3.11.x-beta for Unity 6 is installed even if another package requires an older SDK.
+    - Prerelease versions are installed this way only if no stable version works with the Unity version.
+- The environment folder path is now recorded in `vrc-get/settings.json` for future improvements `#3380`
+- Repository ids in the VCC settings are now updated when a repository changes its id `#3392`
+  - As a side effect, the hidden repositories become visible when the repository owner changed its id. This is expected behavior.
+- Hidden repositories are no longer fetched from remote if they have a local cache `#3392`
+  - Hidden repositories are still fetched when you explicitly refetch packages.
+- You no longer need to restart ALCOM or reload Unity in the settings after installing Unity requested by a project or Unity migration `#3415`
+  - Click "Check Installation" after the installation finishes to continue opening the project or migrating it.
+- Upgrading all or selected packages to stable versions now prefers stable versions for their dependencies too, even if prerelease packages are shown `#3424`
+  - Prerelease dependencies are still installed if a package requires them.
+- Resolving and reinstalling packages now keep installed packages missing from repositories instead of failing `#3451`
+- The Debian package now uses build profiles instead of nonstandard environment variables `#3465`
+- The rpm and deb packages now include the commit hash `#3467` `#3469`
+- Improved the error message when all remote repositories fail to download `#3495`
+  - The URL and reason for each repository are now logged as warnings.
 
 ### Deprecated
 
@@ -17,8 +103,41 @@ The format is based on [Keep a Changelog].
 
 ### Fixed
 - Alternating row backgrounds in Manage Packages are broken when filtering with search `#3058`
+- Improved compatibility with better compatibility with tools resizes window on launch `#3157`
+- Adjust button layout in Project Row `#3158` `#3447`
+- The bulk action bar in Manage Packages now animates smoothly when selecting or deselecting packages `#3166`
+- Open Unity Hub in some places does not work `#3274`
+- GUI Crashes on error with "Reload Unity from Unity Hub" `#3322`
+- Unity 2021.3.45f2 could not be added because its version string was rejected as invalid `#3204`
+- AppImage doesn't function on some systems `#3323` `#3457`
+  - AppImage used to depend on libsystemd, libwayland-server, libwebp, and libatomic on the system
+- Project backups now honor the low and high ZIP compression settings `#3324`
+- Migrating Unity version hangs forever when Unity outputs non UTF-8 text `#3356`
+  - This typically happens on Windows with non-English system locale.
+- ALCOM launched from Inno Setup cannot read junctions `#3384`
+- A dialog to retry or remove it from the list is shown when trashing a project fails `#3391`
+- Updater incompatibility with Smart App Control `#3385`
+- Window size might slightly increase every time the app is launched on Wayland `#3407`
+- Installing a user package that contains symbolic links hangs forever instead of showing an error `#3448`
+- Creating projects from a template with missing unitypackages does not show which files are missing `#3454`
+- Unity might stop responding on Windows when a package with native DLLs is upgraded while Unity is open `#3503`
+- Unity cannot be launched again for two minutes if the previous Unity did not open the project, like when no valid license is found `#3517`
 
 ### Security
+
+## [1.1.10] - 2026-11-13
+### Fixed
+- Compatibility with the MSIX version of Unity Hub [`#3298`](https://github.com/vrc-get/vrc-get/pull/3298) (Backported)
+    - Recently Unity Hub released the MSIX version of Unity Hub, and it's now default.
+
+## [1.1.9] - 2026-10-23
+### Changed
+- Upgraded rustls-webpki to 0.103.16 (HotFix)
+  - Addresses recent eMudhra intermediate CA key compromise (No single CVE number)
+
+### Fixed
+- `vcc:` Deep Linking not working on macOS (backports [`#3211`](https://github.com/vrc-get/vrc-get/pull/3211))
+- Creating project mignt fail without any dialog (backports [`#3232`](https://github.com/vrc-get/vrc-get/pull/3232))
 
 ## [1.1.8] - 2026-07-11
 ### Fixed
@@ -733,7 +852,9 @@ Release pipeline fixes
 - Apple code signing [`#422`](https://github.com/anatawa12/vrc-get/pull/422)
 - Migrate vpm 2019 project to 2022 [`#435`](https://github.com/anatawa12/vrc-get/pull/435)
 
-[Unreleased]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.8...HEAD
+[Unreleased]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.10...HEAD
+[1.1.10]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.9...gui-v1.1.10
+[1.1.9]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.8...gui-v1.1.9
 [1.1.8]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.7...gui-v1.1.8
 [1.1.7]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.6...gui-v1.1.7
 [1.1.6]: https://github.com/vrc-get/vrc-get/compare/gui-v1.1.5...gui-v1.1.6

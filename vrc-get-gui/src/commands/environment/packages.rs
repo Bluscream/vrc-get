@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::commands::async_command::{AsyncCallResult, With, async_command};
 use crate::commands::prelude::*;
 use futures::future::try_join_all;
@@ -16,7 +25,7 @@ use vrc_get_vpm::environment::{
     AddUserPackageResult, Settings, UserPackageCollection, add_remote_repo, clear_package_cache,
 };
 use vrc_get_vpm::io::{DefaultEnvironmentIo, IoTrait};
-use vrc_get_vpm::repositories_file::RepositoriesFile;
+use vrc_get_vpm::repositories_file::{RepositoriesFile, RepositoriesFileParseResult};
 use vrc_get_vpm::repository::RemoteRepository;
 use vrc_get_vpm::{HttpClient, UserRepoSetting, VersionSelector};
 
@@ -24,13 +33,13 @@ use vrc_get_vpm::{HttpClient, UserRepoSetting, VersionSelector};
 #[specta::specta]
 pub async fn environment_refetch_packages(
     packages: State<'_, PackagesState>,
+    config: State<'_, GuiConfigState>,
     settings: State<'_, SettingsState>,
     io: State<'_, DefaultEnvironmentIo>,
     http: State<'_, reqwest::Client>,
 ) -> Result<(), RustError> {
-    let settings = settings.load(io.inner()).await?;
     packages
-        .load_force(&settings, io.inner(), http.inner())
+        .load_force(settings.inner(), io.inner(), http.inner(), &config)
         .await?;
 
     Ok(())
@@ -41,13 +50,19 @@ pub async fn environment_refetch_packages(
 pub async fn environment_packages(
     app_handle: AppHandle,
     packages: State<'_, PackagesState>,
+    config: State<'_, GuiConfigState>,
     settings: State<'_, SettingsState>,
     io: State<'_, DefaultEnvironmentIo>,
     http: State<'_, reqwest::Client>,
 ) -> Result<Vec<TauriPackage>, RustError> {
-    let settings = settings.load(io.inner()).await?;
     let packages = packages
-        .load(&settings, io.inner(), http.inner(), app_handle)
+        .load(
+            settings.inner(),
+            io.inner(),
+            http.inner(),
+            &config,
+            app_handle,
+        )
         .await?;
 
     Ok(packages
@@ -70,6 +85,8 @@ pub struct TauriRepositoriesInfo {
     hidden_user_repositories: Vec<String>,
     hide_local_user_packages: bool,
     show_prerelease_packages: bool,
+    use_official_repository: bool,
+    use_curated_repository: bool,
 }
 
 #[tauri::command]
@@ -85,6 +102,8 @@ pub async fn environment_repositories_info(
     drop(config);
 
     let settings = settings.load(io.inner()).await?;
+    let use_official_repository = !settings.ignore_official_repository();
+    let use_curated_repository = !settings.ignore_curated_repository();
     let user_repositories = settings
         .get_user_repos()
         .iter()
@@ -107,6 +126,8 @@ pub async fn environment_repositories_info(
         hidden_user_repositories,
         hide_local_user_packages,
         show_prerelease_packages,
+        use_official_repository,
+        use_curated_repository,
     })
 }
 
@@ -126,11 +147,14 @@ pub async fn environment_hide_repository(
 #[specta::specta]
 pub async fn environment_show_repository(
     config: State<'_, GuiConfigState>,
+    packages: State<'_, PackagesState>,
     repository: String,
 ) -> Result<(), RustError> {
     let mut config = config.load_mut().await?;
     config.gui_hidden_repositories.shift_remove(&repository);
     config.save().await?;
+    // hidden repositories may not be fetched, so we need to fetch them again
+    packages.clear_cache();
     Ok(())
 }
 
@@ -436,10 +460,30 @@ pub async fn environment_remove_repository(
 #[serde(tag = "type")]
 pub enum TauriImportRepositoryPickResult {
     NoFilePicked,
-    ParsedRepositories {
-        repositories: Vec<TauriRepositoryDescriptor>,
-        unparsable_lines: Vec<String>,
-    },
+    ParsedRepositories(TauriParsedRepositories),
+}
+
+#[derive(Serialize, specta::Type, Clone)]
+pub struct TauriParsedRepositories {
+    repositories: Vec<TauriRepositoryDescriptor>,
+    unparsable_lines: Vec<String>,
+}
+
+impl From<RepositoriesFileParseResult> for TauriParsedRepositories {
+    fn from(result: RepositoriesFileParseResult) -> Self {
+        Self {
+            repositories: result
+                .parsed()
+                .repositories()
+                .iter()
+                .map(|x| TauriRepositoryDescriptor {
+                    url: x.url().clone(),
+                    headers: x.headers().clone(),
+                })
+                .collect(),
+            unparsable_lines: result.unparseable_lines().to_vec(),
+        }
+    }
 }
 
 // workaround bug in specta::Type derive macro
@@ -499,18 +543,9 @@ pub async fn environment_import_repository_pick(
 
     let result = RepositoriesFile::parse(&repositories_file);
 
-    Ok(TauriImportRepositoryPickResult::ParsedRepositories {
-        repositories: result
-            .parsed()
-            .repositories()
-            .iter()
-            .map(|x| TauriRepositoryDescriptor {
-                url: x.url().clone(),
-                headers: x.headers().clone(),
-            })
-            .collect(),
-        unparsable_lines: result.unparseable_lines().to_vec(),
-    })
+    Ok(TauriImportRepositoryPickResult::ParsedRepositories(
+        result.into(),
+    ))
 }
 
 #[tauri::command]
@@ -626,8 +661,9 @@ pub async fn environment_export_repositories(
         .dialog()
         .file()
         .set_parent(&window)
+        .add_filter("ALCOM Repositories", &["alcomrepositories"])
         .add_filter("Text", &["txt"])
-        .set_file_name("repositories.txt")
+        .set_file_name("repositories.alcomrepositories")
         .blocking_save_file()
         .map(|x| x.into_path_buf())
         .transpose()?

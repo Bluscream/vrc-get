@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
 import {
@@ -22,8 +31,6 @@ function Page() {
 		<SetupPageBase
 			heading={tc("setup:system-setting:heading")}
 			Body={Body}
-			nextPage={"/setup/finish"}
-			prevPage={"/setup/backups"}
 			pageId={"SystemSetting"}
 		/>
 	);
@@ -69,7 +76,9 @@ function Body({ environment }: BodyProps) {
 		},
 	});
 
-	const isMac = useGlobalInfo().osType === "Darwin";
+	const globalInfo = useGlobalInfo();
+	const isMac = globalInfo.osType === "Darwin";
+	const registersAlcomScheme = globalInfo.registersAlcomScheme;
 
 	return (
 		<>
@@ -82,10 +91,18 @@ function Body({ environment }: BodyProps) {
 								setUseAlcomForVccProtocol.mutate(e === true)
 							}
 						/>
-						{tc("settings:use alcom for vcc scheme")}
+						{tc(
+							registersAlcomScheme
+								? "settings:register vcc and alcom scheme handlers"
+								: "settings:use alcom for vcc scheme",
+						)}
 					</label>
 					<p className={"text-sm whitespace-normal text-muted-foreground"}>
-						{tc("setup:system-setting:vcc scheme description")}
+						{tc(
+							registersAlcomScheme
+								? "setup:system-setting:vcc and alcom scheme description"
+								: "setup:system-setting:vcc scheme description",
+						)}
 					</p>
 				</div>
 			) : (

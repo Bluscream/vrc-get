@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import {
 	queryOptions,
 	useMutation,
@@ -9,9 +18,14 @@ import React, { type ComponentProps, useContext } from "react";
 import { copyProject } from "@/app/_main/projects/manage/-copy-project";
 import { MigrationCopyingDialog } from "@/app/_main/projects/manage/-unity-migration";
 import { BackupProjectDialog } from "@/components/BackupProjectDialog";
+import { CloseUnityMenuItems } from "@/components/CloseUnityMenuItems";
 import { FavoriteStarToggleButton } from "@/components/FavoriteStarButton";
-import { OpenUnityButton } from "@/components/OpenUnityButton";
+import {
+	OpenUnityButton,
+	OpenUnityButtonWidthSizer,
+} from "@/components/OpenUnityButton";
 import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
+import { SetProjectDisplayNameDialog } from "@/components/SetProjectDisplayNameDialog";
 import { Button } from "@/components/ui/button";
 import { DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -78,7 +92,7 @@ export function ProjectRow({
 	project: TauriProject;
 	loading?: boolean;
 }) {
-	const cellClass = "p-2.5 compact:py-1";
+	const cellClass = "px-2.5 py-3 compact:py-1";
 	const noGrowCellClass = `${cellClass} w-1`;
 	const typeIconClass = "w-5 h-5";
 
@@ -131,9 +145,11 @@ export function ProjectRow({
 							<div className="flex flex-col">
 								<Tooltip>
 									<TooltipTriggerIfValid
-										className={"text-left select-text cursor-auto w-full"}
+										className={"text-left select-text cursor-auto w-full -my-1"}
 									>
-										<p className="font-normal whitespace-pre">{project.name}</p>
+										<p className="font-normal whitespace-pre">
+											{project.display_name || project.name}
+										</p>
 										<p className="font-normal opacity-50 text-sm whitespace-pre compact:hidden">
 											{project.path}
 										</p>
@@ -208,8 +224,8 @@ export function ProjectRow({
 					</Tooltip>
 				</td>
 				<td className={noGrowCellClass}>
-					<div className="flex flex-row gap-2 max-w-min items-center">
-						<ButtonDisabledIfInvalid asChild>
+					<div className="flex flex-row gap-2 items-center">
+						<ButtonDisabledIfInvalid asChild className="flex-1">
 							<OpenUnityButton
 								projectPath={project.path}
 								unityVersion={project.unity}
@@ -259,6 +275,15 @@ export function ProjectRow({
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									onClick={() =>
+										openSingleDialog(SetProjectDisplayNameDialog, { project })
+									}
+									disabled={removed || !(is_valid ?? true)}
+								>
+									{tc("projects:set project display name")}
+								</DropdownMenuItem>
+								<CloseUnityMenuItems projectPath={project.path} />
+								<DropdownMenuItem
+									onClick={() =>
 										openSingleDialog(RemoveProjectDialog, { project })
 									}
 									disabled={loading}
@@ -272,6 +297,37 @@ export function ProjectRow({
 				</td>
 			</tr>
 		</ProjectContext.Provider>
+	);
+}
+
+// A row that takes no vertical space but still feeds the table's column width
+// calculation. Its content is forced to zero height and hidden.
+// We used to use `visibility: collapse` for this, but WebKit before Safari 26.2 /
+// WebKitGTK 2.52 treats it as `hidden` on table rows, leaving an empty row.
+// It carries the widest possible button group, so the button column no longer
+// resizes when OpenUnityButton switches between "Open Unity", "Opening Unity",
+// "Bring Unity to Front" and "Unity Is Open".
+// Keep in sync with the button cell of ProjectRow above.
+export function ProjectRowWidthSizer() {
+	return (
+		<tr inert>
+			<td />
+			<td />
+			<td />
+			<td />
+			<td />
+			<td />
+			<td className="px-2.5 py-0 w-1">
+				<div className="flex flex-row gap-2 items-center h-0 overflow-hidden">
+					<OpenUnityButtonWidthSizer className="flex-1" />
+					<Button variant="info">{tc("projects:button:manage")}</Button>
+					<Button variant="success">{tc("projects:backup")}</Button>
+					<Button variant="ghost" size="icon">
+						<Ellipsis className="size-5" />
+					</Button>
+				</div>
+			</td>
+		</tr>
 	);
 }
 
@@ -511,7 +567,7 @@ export const TooltipTriggerIfValid = ({
 }: ComponentProps<typeof TooltipTrigger>) => {
 	const rowContext = useContext(ProjectContext);
 	if (rowContext.removed || !(rowContext.is_valid ?? true)) {
-		return children;
+		return <div className={props.className}>{children}</div>;
 	} else {
 		return <TooltipTrigger {...props}>{children}</TooltipTrigger>;
 	}
@@ -543,17 +599,17 @@ export function useSetProjectFavoriteMutation() {
 		onMutate: async (project) => {
 			await queryClient.cancelQueries(environmentProjects);
 
-			const previousData = queryClient.getQueryData<TauriProject[]>(
+			const previousData = queryClient.getQueryData(
 				environmentProjects.queryKey,
 			);
 
 			if (previousData !== undefined) {
-				queryClient.setQueryData<TauriProject[]>(
-					environmentProjects.queryKey,
-					previousData.map((v) =>
+				queryClient.setQueryData(environmentProjects.queryKey, {
+					...previousData,
+					projects: previousData.projects.map((v) =>
 						v.path === project.path ? { ...v, favorite: project.favorite } : v,
 					),
-				);
+				});
 			}
 
 			return previousData;

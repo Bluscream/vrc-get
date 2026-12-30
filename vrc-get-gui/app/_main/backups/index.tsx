@@ -1,6 +1,15 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
 	AlertCircle,
@@ -9,7 +18,6 @@ import {
 	ChevronDown,
 	Copy,
 	Folder,
-	HardDrive,
 	Info,
 	PackageCheck,
 	RefreshCw,
@@ -42,8 +50,8 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	commands,
-	type AlcomBackupMetadata,
 	type TauriBackupInfo,
+	type TauriBackupMetadata,
 	type TauriRestoreBackupProgress,
 	type TauriRestoreResult,
 } from "@/lib/bindings";
@@ -78,12 +86,13 @@ function BackupsPage() {
 		null,
 	);
 	const [backupMetadata, setBackupMetadata] =
-		useState<AlcomBackupMetadata | null>(null);
+		useState<TauriBackupMetadata | null>(null);
 	const [isLoadingMetadata, setIsLoadingMetadata] = useState(false);
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [customFolderName, setCustomFolderName] = useState("");
-	const [restoreResult, setRestoreResult] =
-		useState<TauriRestoreResult | null>(null);
+	const [restoreResult, setRestoreResult] = useState<TauriRestoreResult | null>(
+		null,
+	);
 	const [isApplyingChanges, setIsApplyingChanges] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
 	const [restoreProgress, setRestoreProgress] =
@@ -183,6 +192,7 @@ function BackupsPage() {
 				setSelectedBackup(null);
 				setIsRestoring(false);
 				setRestoreProgress(null);
+				if (res === "cancelled") return;
 				void queryClient.invalidateQueries({
 					queryKey: ["environmentProjects"],
 				});
@@ -200,7 +210,7 @@ function BackupsPage() {
 	};
 
 	const handleApplyPendingChanges = async () => {
-		if (!restoreResult || !restoreResult.pending_changes) return;
+		if (!restoreResult?.pending_changes) return;
 		try {
 			setIsApplyingChanges(true);
 			await commands.projectApplyPendingChanges(
@@ -254,7 +264,7 @@ function BackupsPage() {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								variant="outline"
+								variant="secondary"
 								size="icon"
 								onClick={() => void backupsQuery.refetch()}
 								disabled={backupsQuery.isFetching}
@@ -393,7 +403,7 @@ function BackupsPage() {
 
 					<DialogFooter className="gap-2">
 						<DialogClose asChild>
-							<Button variant="outline" disabled={isDeleting}>
+							<Button variant="secondary" disabled={isDeleting}>
 								{tc("general:button:cancel")}
 							</Button>
 						</DialogClose>
@@ -441,8 +451,7 @@ function BackupsPage() {
 										Archive Metadata
 									</span>
 									<span className="text-muted-foreground font-mono text-[11px]">
-										ALCOM v{backupMetadata.alcom_version} (
-										{backupMetadata.system_info.os})
+										ALCOM v{backupMetadata.alcom_version} ({backupMetadata.os})
 									</span>
 								</div>
 								<div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1">
@@ -485,8 +494,7 @@ function BackupsPage() {
 											<span className="font-semibold text-[11px] text-foreground">
 												VPM Package Dependencies
 											</span>
-											{backupMetadata.settings
-												.exclude_vpm_packages_from_backup && (
+											{backupMetadata.exclude_vpm_packages && (
 												<span className="text-[10px] text-amber-500 font-sans font-semibold">
 													Excluded from backup ZIP
 												</span>
@@ -552,7 +560,7 @@ function BackupsPage() {
 
 					<DialogFooter className="gap-2">
 						<DialogClose asChild>
-							<Button variant="outline" disabled={isRestoring}>
+							<Button variant="secondary" disabled={isRestoring}>
 								{tc("general:button:cancel")}
 							</Button>
 						</DialogClose>
@@ -582,8 +590,8 @@ function BackupsPage() {
 
 					<div className="flex flex-col gap-3 py-2 text-sm">
 						<p>
-							Backup restoration complete! ALCOM detected VPM package dependencies
-							for this project:
+							Backup restoration complete! ALCOM detected VPM package
+							dependencies for this project:
 						</p>
 
 						{restoreResult?.pending_changes && (
@@ -594,7 +602,7 @@ function BackupsPage() {
 								</span>
 								<ul className="text-xs font-mono space-y-1 pl-5 list-disc max-h-36 overflow-y-auto">
 									{restoreResult.pending_changes.package_changes.map(
-										([name, change]) => (
+										([name, _change]) => (
 											<li key={name}>
 												<span className="font-semibold">{name}</span>
 											</li>
@@ -614,7 +622,7 @@ function BackupsPage() {
 										</span>
 										<Button
 											size="xs"
-											variant="outline"
+											variant="secondary"
 											className="h-6 text-[11px] gap-1"
 											onClick={handleCopyMissingDependencies}
 										>
@@ -633,7 +641,7 @@ function BackupsPage() {
 
 					<DialogFooter className="gap-2">
 						<DialogClose asChild>
-							<Button variant="outline" disabled={isApplyingChanges}>
+							<Button variant="secondary" disabled={isApplyingChanges}>
 								Skip / Close
 							</Button>
 						</DialogClose>

@@ -1,14 +1,23 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::state::SettingsState;
 use log::debug;
 use std::io;
-use std::mem::forget;
-use tauri::State;
+use std::mem::DropGuard;
+use tauri::{AppHandle, Emitter, State};
 use tokio::spawn;
 use tokio::sync::Mutex;
 use tokio::sync::oneshot;
-use vrc_get_vpm::environment::{VccDatabaseConnection, find_unity_hub};
+use vrc_get_vpm::environment::{VccDatabaseConnection, find_unity_cli, find_unity_hub};
 use vrc_get_vpm::io::DefaultEnvironmentIo;
-use vrc_get_vpm::unity_hub;
+use vrc_get_vpm::{unity_cli, unity_hub};
 
 use crate::commands::prelude::*;
 use crate::config::UnityHubAccessMethod;
@@ -52,6 +61,7 @@ pub async fn is_loading_from_unity_hub_in_progress() -> bool {
 }
 
 pub async fn update_unity_paths_from_unity_hub(
+    app: &AppHandle,
     settings: &SettingsState,
     config: &GuiConfigState,
     io: &DefaultEnvironmentIo,
@@ -77,21 +87,15 @@ pub async fn update_unity_paths_from_unity_hub(
                 }
             }
         } else {
-            // The struct to release lock on panic
-            struct PanicGuard;
-            impl Drop for PanicGuard {
-                fn drop(&mut self) {
-                    spawn(async {
-                        let mut guard = UPDATE_UNITY_PATH_SHARED_STATE.lock().await;
-                        *guard = None;
-                    });
-                }
-            }
-
             *guard = Some(UpdateUnityState::new());
-
             drop(guard);
-            let _panic_guard = PanicGuard;
+            // release lock on panic
+            let panic_guard = DropGuard::new((), |()| {
+                spawn(async {
+                    let mut guard = UPDATE_UNITY_PATH_SHARED_STATE.lock().await;
+                    *guard = None;
+                });
+            });
 
             debug!("updating unity paths from unity hub");
 
@@ -105,15 +109,16 @@ pub async fn update_unity_paths_from_unity_hub(
                 Err(_) => UpdateUnityResultTiny::IoError,
             };
 
+            DropGuard::dismiss(panic_guard);
             let mut guard = UPDATE_UNITY_PATH_SHARED_STATE.lock().await;
             let state = guard.take();
-            forget(_panic_guard); // we now have none on the guard
             drop(guard);
 
             let state = state.unwrap();
             for x in state.waiters {
                 x.send(tiny).ok();
             }
+            app.emit("unity-installations-updated", ()).ok();
             return result;
         }
     }
@@ -143,6 +148,13 @@ async fn update_unity_paths_from_unity_hub_impl(
 
             unity_hub::load_unity_by_calling_unity_hub(unity_hub_path.as_ref()).await?
         }
+        UnityHubAccessMethod::CallCli => {
+            let Some(unity_cli_path) = find_unity_cli(io).await? else {
+                return Ok(false);
+            };
+
+            unity_cli::load_unity_by_calling_unity_cli(unity_cli_path.as_ref()).await?
+        }
     };
 
     {
@@ -161,11 +173,12 @@ async fn update_unity_paths_from_unity_hub_impl(
 #[tauri::command]
 #[specta::specta]
 pub async fn environment_update_unity_paths_from_unity_hub(
+    app: AppHandle,
     settings: State<'_, SettingsState>,
     config: State<'_, GuiConfigState>,
     io: State<'_, DefaultEnvironmentIo>,
 ) -> Result<bool, RustError> {
-    Ok(update_unity_paths_from_unity_hub(&settings, &config, &io).await?)
+    Ok(update_unity_paths_from_unity_hub(&app, &settings, &config, &io).await?)
 }
 
 #[tauri::command]

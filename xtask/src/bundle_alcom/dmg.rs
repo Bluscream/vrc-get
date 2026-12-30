@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use super::BundleContext;
 use crate::utils::command::CommandExt;
 use crate::utils::ds_store::{DsStore, EntryValue};
@@ -187,7 +196,9 @@ pub fn dmg_ds_store(app_name: &str) -> DsStore {
 
 fn binary_plist(v: impl Into<plist::Value>) -> Vec<u8> {
     let mut buf = Vec::new();
-    plist::to_writer_binary(&mut buf, &v.into()).expect("plist serialisation");
+    v.into()
+        .to_writer_binary(&mut buf)
+        .expect("plist serialisation");
     buf
 }
 

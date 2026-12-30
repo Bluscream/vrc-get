@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 use crate::state::*;
 
 use futures::future::try_join_all;
@@ -18,6 +27,20 @@ use tokio::sync::Semaphore;
 use vrc_get_vpm::UnityProject;
 use vrc_get_vpm::io::DefaultProjectIo;
 use yoke::{CloneableCart, Yoke, Yokeable};
+
+pub(crate) fn format_bytes(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < K {
+        format!("{bytes} B")
+    } else if b < K * K {
+        format!("{:.2} KB", b / K)
+    } else if b < K * K * K {
+        format!("{:.2} MB", b / (K * K))
+    } else {
+        format!("{:.2} GB", b / (K * K * K))
+    }
+}
 
 pub(crate) fn home_dir() -> PathBuf {
     dirs_next::home_dir().expect("Failed to get home directory")
@@ -247,9 +270,6 @@ pub async fn collect_notable_project_files_tree(
             };
             log::trace!("process: {relative}{file_name}");
 
-            let new_relative;
-            let is_dir;
-
             let file_type = entry.file_type().await?;
 
             if file_type.is_symlink() {
@@ -259,7 +279,7 @@ pub async fn collect_notable_project_files_tree(
                 continue;
             }
 
-            if entry.file_type().await?.is_dir() {
+            let (new_relative, is_dir) = if entry.file_type().await?.is_dir() {
                 let lower_name = file_name.to_ascii_lowercase();
                 if relative.is_empty() {
                     match lower_name.as_str() {
@@ -294,8 +314,7 @@ pub async fn collect_notable_project_files_tree(
                     continue;
                 }
 
-                new_relative = format!("{relative}{file_name}/");
-                is_dir = true;
+                (format!("{relative}{file_name}/"), true)
             } else {
                 if backup {
                     // for backups, we exclude the library directory
@@ -320,9 +339,8 @@ pub async fn collect_notable_project_files_tree(
                         }
                     }
                 }
-                new_relative = format!("{relative}{file_name}");
-                is_dir = false;
-            }
+                (format!("{relative}{file_name}"), false)
+            };
 
             entries.push((new_relative, entry, is_dir));
         }
@@ -472,11 +490,4 @@ impl<R: AsyncRead + Unpin> AsyncRead for TarEntry<'_, R> {
         self.archive.to_skip -= size as u64;
         Poll::Ready(Ok(size))
     }
-}
-
-pub async fn trash_delete(path: PathBuf) -> Result<(), trash::Error> {
-    tokio::runtime::Handle::current()
-        .spawn_blocking(move || trash::delete(path))
-        .await
-        .unwrap()
 }

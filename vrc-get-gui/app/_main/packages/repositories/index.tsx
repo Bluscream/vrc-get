@@ -1,3 +1,12 @@
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 "use client";
 
 import {
@@ -38,8 +47,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { HNavBar, VStack } from "@/components/layout";
+import { HNavBar, HNavBarButton, VStack } from "@/components/layout";
 import { ScrollableCardTable } from "@/components/ScrollableCardTable";
+import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -57,6 +67,7 @@ import {
 import type { TauriUserRepository } from "@/lib/bindings";
 import { commands } from "@/lib/bindings";
 import { type DialogContext, openSingleDialog } from "@/lib/dialog";
+import { isFindKey, useDocumentEvent } from "@/lib/events";
 import { tc, tt } from "@/lib/i18n";
 import { usePrevPathName } from "@/lib/prev-page";
 import { toastThrownError } from "@/lib/toast";
@@ -193,9 +204,14 @@ function PageBody() {
 	});
 
 	const processDeepLink = useCallback(async function processDeepLink() {
-		const data = await commands.deepLinkTakeAddRepository();
-		if (data == null) return;
-		await addRepository(data.url, data.headers);
+		const singleRepository = await commands.deepLinkTakeAddRepository();
+		if (singleRepository != null) {
+			await addRepository(singleRepository.url, singleRepository.headers);
+		}
+		const repositoriesInfo = await commands.deepLinkTakeImportRepositories();
+		if (repositoriesInfo != null) {
+			await importRepositories(repositoriesInfo);
+		}
 	}, []);
 
 	const hiddenUserRepos = useMemo(
@@ -221,8 +237,25 @@ function PageBody() {
 	}).data;
 
 	const userRepos = result.data?.user_repositories;
+	const useOfficialRepository = result.data?.use_official_repository ?? true;
+	const useCuratedRepository = result.data?.use_curated_repository ?? true;
+	const builtInRepositoryCount =
+		Number(useOfficialRepository) + Number(useCuratedRepository);
 
 	const listIdMapRef = useRef<Map<string, string>>(new Map());
+
+	const [searchKeyword, setSearchKeyword] = useState("");
+	const searchRef = useRef<HTMLInputElement>(null);
+
+	useDocumentEvent(
+		"keydown",
+		(e) => {
+			if (isFindKey(e)) {
+				searchRef.current?.focus();
+			}
+		},
+		[],
+	);
 
 	const augmentedUserRepos = useMemo<UserRepoWithListId[]>(() => {
 		if (!userRepos) {
@@ -365,8 +398,8 @@ function PageBody() {
 	const activeVisualIndex = useMemo(() => {
 		if (!activeId) return 0;
 		const effectiveId = overId ?? activeId;
-		return orderedListIds.indexOf(effectiveId) + 2; // +2 for the 2 fixed rows
-	}, [activeId, overId, orderedListIds]);
+		return orderedListIds.indexOf(effectiveId) + builtInRepositoryCount;
+	}, [activeId, overId, orderedListIds, builtInRepositoryCount]);
 
 	function handleDragStart(event: DragStartEvent) {
 		setActiveId(event.active.id as string);
@@ -423,34 +456,41 @@ function PageBody() {
 						className="shrink-0"
 						leading={<HeadingPageName pageType={"/packages/repositories"} />}
 						trailing={
-							<DropdownMenu>
-								<div className={"flex divide-x"}>
-									<Button
-										className={"rounded-r-none compact:h-10"}
-										onClick={() => openAddRepositoryDialog()}
-									>
-										{tc("vpm repositories:button:add repository")}
-									</Button>
-									<DropdownMenuTrigger
-										asChild
-										className={"rounded-l-none pl-2 pr-2 compact:h-10"}
-									>
-										<Button>
-											<ChevronDown className={"w-4 h-4"} />
-										</Button>
-									</DropdownMenuTrigger>
-								</div>
-								<DropdownMenuContent>
-									<DropdownMenuItem
-										onClick={() => importRepositoriesMutation.mutate()}
-									>
-										{tc("vpm repositories:button:import repositories")}
-									</DropdownMenuItem>
-									<DropdownMenuItem onClick={() => exportRepositories.mutate()}>
-										{tc("vpm repositories:button:export repositories")}
-									</DropdownMenuItem>
-								</DropdownMenuContent>
-							</DropdownMenu>
+							<>
+								<SearchBox
+									className={"w-max grow"}
+									value={searchKeyword}
+									onChange={(e) => setSearchKeyword(e.target.value)}
+									ref={searchRef}
+								/>
+								<DropdownMenu>
+									<div className={"flex divide-x"}>
+										<HNavBarButton
+											className={"rounded-r-none"}
+											onClick={() => openAddRepositoryDialog()}
+										>
+											{tc("vpm repositories:button:add repository")}
+										</HNavBarButton>
+										<DropdownMenuTrigger asChild>
+											<HNavBarButton className={"rounded-l-none pl-2 pr-2"}>
+												<ChevronDown className={"w-4 h-4"} />
+											</HNavBarButton>
+										</DropdownMenuTrigger>
+									</div>
+									<DropdownMenuContent>
+										<DropdownMenuItem
+											onClick={() => importRepositoriesMutation.mutate()}
+										>
+											{tc("vpm repositories:button:import repositories")}
+										</DropdownMenuItem>
+										<DropdownMenuItem
+											onClick={() => exportRepositories.mutate()}
+										>
+											{tc("vpm repositories:button:export repositories")}
+										</DropdownMenuItem>
+									</DropdownMenuContent>
+								</DropdownMenu>
+							</>
 						}
 					/>
 				</div>
@@ -467,10 +507,13 @@ function PageBody() {
 							hiddenUserRepos={hiddenUserRepos}
 							theadRowRef={theadRowRef}
 							guiAnimation={guiAnimation}
+							useOfficialRepository={useOfficialRepository}
+							useCuratedRepository={useCuratedRepository}
 							onToggleVisibility={(id, shown) =>
 								setHideRepository.mutate({ id, shown })
 							}
 							isDragActive={activeId !== null}
+							search={searchKeyword}
 						/>
 					</ScrollableCardTable>
 				</main>
@@ -501,17 +544,25 @@ function RepositoryTableBody({
 	hiddenUserRepos,
 	theadRowRef,
 	guiAnimation,
+	useOfficialRepository,
+	useCuratedRepository,
 	onToggleVisibility,
 	isDragActive,
+	search,
 }: {
 	orderedListIds: string[];
 	userRepoByListId: Map<string, UserRepoWithListId>;
 	hiddenUserRepos: Set<string>;
 	theadRowRef: React.RefObject<HTMLTableRowElement | null>;
 	guiAnimation: boolean;
+	useOfficialRepository: boolean;
+	useCuratedRepository: boolean;
 	onToggleVisibility: (id: string, shown: boolean) => void;
 	isDragActive: boolean;
+	search: string;
 }) {
+	const searchLowerCase = search.toLowerCase();
+
 	return (
 		<>
 			<thead>
@@ -530,29 +581,40 @@ function RepositoryTableBody({
 				</tr>
 			</thead>
 			<tbody>
-				<RepositoryRow
-					repoId={"com.vrchat.repos.official"}
-					url={"https://packages.vrchat.com/official?download"}
-					displayName={tt("vpm repositories:source:official")}
-					hiddenUserRepos={hiddenUserRepos}
-					canRemove={false}
-					rowIndex={0}
-					guiAnimation={guiAnimation}
-					onToggleVisibility={onToggleVisibility}
-					isDragActive={isDragActive}
-				/>
-				<RepositoryRow
-					repoId={"com.vrchat.repos.curated"}
-					url={"https://packages.vrchat.com/curated?download"}
-					displayName={tt("vpm repositories:source:curated")}
-					hiddenUserRepos={hiddenUserRepos}
-					className={"border-b border-primary/10"}
-					canRemove={false}
-					rowIndex={1}
-					guiAnimation={guiAnimation}
-					onToggleVisibility={onToggleVisibility}
-					isDragActive={isDragActive}
-				/>
+				{useOfficialRepository && (
+					<RepositoryRow
+						repoId={"com.vrchat.repos.official"}
+						url={"https://packages.vrchat.com/official?download"}
+						displayName={tt("vpm repositories:source:official")}
+						hiddenUserRepos={hiddenUserRepos}
+						canRemove={false}
+						rowIndex={0}
+						guiAnimation={guiAnimation}
+						onToggleVisibility={onToggleVisibility}
+						isDragActive={isDragActive}
+					/>
+				)}
+				{useCuratedRepository && (
+					<RepositoryRow
+						repoId={"com.vrchat.repos.curated"}
+						url={"https://packages.vrchat.com/curated?download"}
+						displayName={tt("vpm repositories:source:curated")}
+						hiddenUserRepos={hiddenUserRepos}
+						canRemove={false}
+						rowIndex={useOfficialRepository ? 1 : 0}
+						guiAnimation={guiAnimation}
+						onToggleVisibility={onToggleVisibility}
+						isDragActive={isDragActive}
+					/>
+				)}
+				{(useOfficialRepository || useCuratedRepository) && (
+					<tr>
+						<td
+							colSpan={TABLE_HEAD.length}
+							className={"h-px bg-primary/10 p-0"}
+						/>
+					</tr>
+				)}
 				<SortableContext
 					items={orderedListIds}
 					strategy={verticalListSortingStrategy}
@@ -560,6 +622,15 @@ function RepositoryTableBody({
 					{orderedListIds.map((listId, index) => {
 						const repo = userRepoByListId.get(listId);
 						if (!repo) return null;
+						if (
+							searchLowerCase !== "" &&
+							!repo.id.toLowerCase().includes(searchLowerCase) &&
+							!repo.url?.toLowerCase().includes(searchLowerCase) &&
+							!repo.display_name.toLowerCase().includes(searchLowerCase) &&
+							!repo.listId.toLowerCase().includes(searchLowerCase)
+						)
+							return null;
+
 						return (
 							<RepositoryRow
 								key={listId}
@@ -569,7 +640,11 @@ function RepositoryTableBody({
 								displayName={repo.display_name}
 								url={repo.url}
 								hiddenUserRepos={hiddenUserRepos}
-								rowIndex={2 + index}
+								rowIndex={
+									Number(useOfficialRepository) +
+									Number(useCuratedRepository) +
+									index
+								}
 								guiAnimation={guiAnimation}
 								onToggleVisibility={onToggleVisibility}
 								isDragActive={isDragActive}
@@ -582,7 +657,7 @@ function RepositoryTableBody({
 	);
 }
 
-const CELL_CLASS = "p-2.5 compact:py-1 align-middle";
+const CELL_CLASS = "p-2 compact:py-1 align-middle";
 
 function RepositoryRowCells({
 	labelId,
@@ -689,7 +764,6 @@ function RepositoryRow({
 	displayName,
 	url,
 	hiddenUserRepos,
-	className,
 	canRemove = true,
 	rowIndex,
 	guiAnimation,
@@ -702,7 +776,6 @@ function RepositoryRow({
 	displayName: TauriUserRepository["display_name"];
 	url: TauriUserRepository["url"];
 	hiddenUserRepos: Set<string>;
-	className?: string;
 	canRemove?: boolean;
 	rowIndex: number;
 	guiAnimation: boolean;
@@ -748,7 +821,7 @@ function RepositoryRow({
 		<tr
 			ref={setNodeRef}
 			style={dragStyle}
-			className={cn(visualIndex % 2 === 1 ? "bg-secondary/30" : "", className)}
+			className={visualIndex % 2 === 1 ? "bg-secondary/30" : ""}
 		>
 			<RepositoryRowCells
 				labelId={labelId}

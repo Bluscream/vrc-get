@@ -1,4 +1,12 @@
-import { queryOptions } from "@tanstack/react-query";
+/*
+ * Copyright (c) 2023 anatawa12 and other contributors
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org.
+ */
+
 import { useState } from "react";
 import { BackupProjectDialog } from "@/components/BackupProjectDialog";
 import { Button } from "@/components/ui/button";
@@ -13,19 +21,6 @@ import { toastNormal, toastSuccess, toastThrownError } from "@/lib/toast";
 /// How long we wait for Unity to close on its own before offering to force kill it.
 const GRACEFUL_CLOSE_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 500;
-
-/// Whether Unity is currently open for the project.
-///
-/// This is polled so the UI follows the project state while the page stays open,
-/// including when Unity is started or closed outside of ALCOM.
-export function projectIsUnityLaunching(projectPath: string) {
-	return queryOptions({
-		queryKey: ["projectIsUnityLaunching", projectPath],
-		queryFn: () => commands.projectIsUnityLaunching(projectPath),
-		refetchInterval: 2000,
-		refetchIntervalInBackground: false,
-	});
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -68,6 +63,16 @@ export async function closeUnity(projectPath: string) {
 			toastSuccess(tc("projects:toast:backup succeeded"));
 		}
 
+		await killUnity(projectPath);
+	} catch (e) {
+		console.error(e);
+		toastThrownError(e);
+	}
+}
+
+/// Kills Unity without giving it a chance to save.
+export async function killUnity(projectPath: string) {
+	try {
 		const killed = await commands.projectKillUnity(projectPath);
 		if (killed) toastSuccess(tc("projects:toast:unity killed"));
 		else toastNormal(tc("projects:toast:unity not running"));
