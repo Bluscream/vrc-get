@@ -24,6 +24,10 @@ pub use unity::*;
 pub use updater::*;
 
 pub fn new_http_client() -> reqwest::Client {
+    http_client_builder().build().expect("building client")
+}
+
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!(
             "vrc-get-gui/",
@@ -37,6 +41,4 @@ pub fn new_http_client() -> reqwest::Client {
         .connect_timeout(std::time::Duration::from_secs(60))
         .read_timeout(std::time::Duration::from_secs(60))
         .timeout(std::time::Duration::from_secs(10 * 60)) // 10 minutes
-        .build()
-        .expect("building client")
 }

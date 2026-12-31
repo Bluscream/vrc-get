@@ -41,12 +41,12 @@ export const commands = {
 	environmentHideRepository: (repository: string) => __TAURI_INVOKE<null>("environment_hide_repository", { repository }),
 	environmentShowRepository: (repository: string) => __TAURI_INVOKE<null>("environment_show_repository", { repository }),
 	environmentSetHideLocalUserPackages: (value: boolean) => __TAURI_INVOKE<null>("environment_set_hide_local_user_packages", { value }),
-	environmentFetchRepositoryInfo: (url: string, headers: { [key in string]: string }) => __TAURI_INVOKE<{
+	environmentFetchRepositoryInfo: (url: string) => __TAURI_INVOKE<{
 	display_name: string,
 	id: string,
 	url: string,
 	packages: TauriBasePackageInfo[],
-} | null>("environment_fetch_repository_info", { url, headers }),
+} | null>("environment_fetch_repository_info", { url }),
 	environmentDownloadRepository: (url: string, headers: { [key in string]: string }) => __TAURI_INVOKE<TauriDownloadRepository>("environment_download_repository", { url, headers }),
 	environmentAddRepository: (url: string, headers: { [key in string]: string }) => __TAURI_INVOKE<TauriAddRepositoryResult>("environment_add_repository", { url, headers }),
 	environmentRemoveRepository: (index: number, expectedId: string) => __TAURI_INVOKE<null>("environment_remove_repository", { index, expectedId }),

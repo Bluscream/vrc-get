@@ -204,18 +204,24 @@ pub enum TauriDuplicatedReason {
 #[tauri::command]
 #[specta::specta]
 pub async fn environment_fetch_repository_info(
-    http: State<'_, reqwest::Client>,
     url: String,
-    headers: IndexMap<Box<str>, Box<str>>,
 ) -> Result<Option<TauriRemoteRepositoryInfo>, RustError> {
-    let url: Url = match url.parse() {
+    // The urls come from the catalog feeds, not from the user, so we accept public servers only.
+    let url = match crate::public_http::parse_url(&url) {
         Ok(url) => url,
-        Err(_) => return Ok(None),
+        Err(e) => {
+            log::warn!(gui_toast = false; "not loading catalog repository {url}: {e}");
+            return Ok(None);
+        }
     };
 
-    let repo = match RemoteRepository::download(http.inner(), &url, &headers).await {
+    let client = crate::public_http::client();
+    let repo = match RemoteRepository::download(client, &url, &IndexMap::new()).await {
         Ok((repo, _)) => repo,
-        Err(_) => return Ok(None),
+        Err(e) => {
+            log::warn!(gui_toast = false; "cannot load catalog repository {url}: {e}");
+            return Ok(None);
+        }
     };
 
     let repo_url = repo.url().unwrap_or(&url).as_str();

@@ -36,7 +36,7 @@ arc-swap = "1"
 log = { version = "0.4", features = [ "std", "kv" ] }
 jiff = { version = "1", features = [ "serde" ] }
 ringbuffer = "0.16"
-tokio = { version = "1", features = ["process", "macros"] }
+tokio = { version = "1", features = ["process", "macros", "net"] }
 tokio-util = "0.7"
 fs_extra = "1"
 indexmap = "2"

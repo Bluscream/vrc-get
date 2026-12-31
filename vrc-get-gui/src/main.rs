@@ -17,6 +17,7 @@ mod commands;
 mod config;
 mod deep_link_support;
 mod logging;
+mod public_http;
 mod templates;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod unity_process;
