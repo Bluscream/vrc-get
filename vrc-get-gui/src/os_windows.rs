@@ -577,12 +577,28 @@ pub fn is_noexec(_path: &Path) -> bool {
 pub(crate) fn request_process_quit(process: &sysinfo::Process) -> bool {
     use std::os::windows::process::CommandExt as _;
 
-    std::process::Command::new("taskkill")
+    let Some(system_directory) = system_directory() else {
+        return false;
+    };
+    // The full path, so that we never run another taskkill.exe found earlier in the search path.
+    std::process::Command::new(system_directory.join("taskkill.exe"))
         .args(["/PID", &process.pid().to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+fn system_directory() -> Option<PathBuf> {
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buffer = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    // It returns 0 for errors, and the needed size if the buffer is too small.
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    Some(OsString::from_wide(&buffer[..length]).into())
 }
 
 pub(crate) fn is_read_only_mount(path: &Path) -> bool {
@@ -874,6 +890,11 @@ mod tests {
             r"\\server\share\dir\Project"
         );
         assert_eq!(name(r"C:\Users\a\Project"), r"C:\Users\a\Project");
+    }
+
+    #[test]
+    fn system_directory_has_taskkill() {
+        assert!(system_directory().unwrap().join("taskkill.exe").is_file());
     }
 
     #[test]
