@@ -64,15 +64,25 @@ impl Add {
             self.query
         } else {
             let query = self.query.to_lowercase();
-            fetch_catalog(&client)
-                .await
-                .into_iter()
-                .find(|url| url.to_lowercase().contains(&query))
-                .unwrap_or_else(|| {
+            let mut matches = fetch_catalog(&client).await;
+            matches.retain(|url| url.to_lowercase().contains(&query));
+            match <[String; 1]>::try_from(matches) {
+                Ok([url]) => url,
+                Err(matches) if matches.is_empty() => {
                     exit_with!("no catalog repository matching '{}' found", self.query)
-                })
+                }
+                Err(matches) => exit_with!(
+                    "{} catalog repositories match '{}'. specify one of them:\n- {}",
+                    matches.len(),
+                    self.query,
+                    matches.join("\n- ")
+                ),
+            }
         };
         let url = Url::parse(&url).exit_context("parsing the repository url");
+        if url.scheme() != "https" {
+            exit_with!("only https repositories can be added from the catalog: {url}");
+        }
 
         println!("Adding repository feed from {url}...");
         match add_remote_repo(
