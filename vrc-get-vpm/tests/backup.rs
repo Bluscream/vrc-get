@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_zip::base::read1::seek::ZipArchiveReader;
@@ -16,8 +17,8 @@ use async_zip::base::write::ZipFileWriter;
 use async_zip::{Compression, DeflateOption, ZipEntryBuilder};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 use vrc_get_vpm::backup::{
-    BackupFormat, BackupOptions, create_backup, extract_backup, is_backup_archive,
-    read_backup_metadata,
+    BackupFormat, BackupOptions, BackupProgress, create_backup, is_backup_archive,
+    read_backup_metadata, restore_backup,
 };
 
 const METADATA_JSON: &str = r#"{
@@ -129,7 +130,8 @@ async fn restored_project_is_same_as_original_for_all_formats() {
             *last_progress_clone.lock().unwrap() = Some(progress);
         })
         .await
-        .unwrap();
+        .unwrap()
+        .path;
 
         assert_eq!(archive.parent(), Some(backup_dir.as_path()));
         assert!(is_backup_archive(&archive));
@@ -154,14 +156,15 @@ async fn restored_project_is_same_as_original_for_all_formats() {
         let restored = backup_dir.join("restored");
         let mut extracted_bytes = 0;
         let mut entries = 0;
-        extract_backup(&archive, &restored, |progress| {
+        restore_backup(&archive, &restored, |progress| {
             assert!(progress.extracted_bytes <= progress.total_bytes);
             extracted_bytes = progress.extracted_bytes;
             entries = progress.proceed;
             assert!(entries <= progress.total);
         })
         .await
-        .unwrap();
+        .unwrap()
+        .keep();
         assert_eq!(files(&restored), original);
         assert_eq!(entries, original.len() + 1, "all files and the metadata");
         assert!(extracted_bytes > progress.total_bytes);
@@ -196,14 +199,18 @@ async fn leaves_out_generated_files_and_excluded_packages() {
     };
     let archive = create_backup(&project, temp.path(), &options, |_| {})
         .await
-        .unwrap();
+        .unwrap()
+        .path;
 
     let metadata = read_backup_metadata(&archive).await.unwrap().unwrap();
     assert_eq!(metadata.project_name, "Avatar Project");
     assert!(metadata.settings.exclude_vpm_packages_from_backup);
 
     let restored = temp.path().join("restored");
-    extract_backup(&archive, &restored, |_| {}).await.unwrap();
+    restore_backup(&archive, &restored, |_| {})
+        .await
+        .unwrap()
+        .keep();
     expected.remove("Packages/com.example.locked");
     expected.remove("Packages/com.example.locked/package.json");
     assert_eq!(files(&restored), expected);
@@ -300,10 +307,135 @@ async fn never_extracts_outside_of_the_destination() {
     let archive = temp.path().join("backup.zip");
     write_zip(&archive, &[("../outside.txt", "bad")]).await;
 
-    let result = extract_backup(&archive, &temp.path().join("restored"), |_| {}).await;
+    let result = restore_backup(&archive, &temp.path().join("restored"), |_| {}).await;
 
     assert!(result.is_err());
-    assert!(!temp.path().join("outside.txt").exists());
+    assert_eq!(
+        files(temp.path()).keys().collect::<Vec<_>>(),
+        ["backup.zip"]
+    );
+}
+
+#[tokio::test]
+async fn restored_directory_is_removed_unless_kept() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("backup.zip");
+    let destination = temp.path().join("new parent/restored");
+    write_zip(&archive, &[("Assets/a.txt", "a")]).await;
+
+    // like when adding the project to the list fails
+    let restored = restore_backup(&archive, &destination, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(restored.path(), destination);
+    assert!(destination.join("Assets/a.txt").is_file());
+    drop(restored);
+    assert!(files(destination.parent().unwrap()).is_empty());
+
+    restore_backup(&archive, &destination, |_| {})
+        .await
+        .unwrap()
+        .keep();
+    assert!(destination.join("Assets/a.txt").is_file());
+
+    // never overwrite, and never remove what we did not create
+    let error = restore_backup(&archive, &destination, |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(destination.join("Assets/a.txt").is_file());
+    assert_eq!(
+        std::fs::read_dir(temp.path().join("new parent"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn refuses_to_restore_other_archives_than_zip() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("backup.tar.gz");
+    std::fs::write(&archive, "tar").unwrap();
+
+    let error = restore_backup(&archive, &temp.path().join("restored"), |_| {})
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    assert!(error.to_string().contains("only zip backups"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelled_backup_leaves_no_archive() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = create_project(temp.path());
+    let backups = temp.path().join("Backups");
+    std::fs::create_dir(&backups).unwrap();
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let archive_existed = Arc::new(AtomicBool::new(false));
+    let on_progress = {
+        let (started, archive_existed, backups) =
+            (started.clone(), archive_existed.clone(), backups.clone());
+        move |progress: BackupProgress| {
+            if progress.proceed > 0 {
+                if !files(&backups).is_empty() {
+                    archive_existed.store(true, Ordering::Relaxed);
+                }
+                started.notify_one();
+            }
+        }
+    };
+    let options = options(BackupFormat::ZipBest);
+    tokio::select! {
+        biased;
+        () = started.notified() => {}
+        result = create_backup(&project, &backups, &options, on_progress) => {
+            panic!("finished before it was cancelled: {result:?}");
+        }
+    }
+
+    assert!(archive_existed.load(Ordering::Relaxed));
+    assert!(files(&backups).is_empty());
+    // The detached tasks must not create it again.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(files(&backups).is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn reports_skipped_entries() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = create_project(temp.path());
+    let options = options(BackupFormat::ZipFast);
+    let created = create_backup(&project, temp.path(), &options, |_| {})
+        .await
+        .unwrap();
+    assert!(created.skipped.is_empty());
+
+    let backups = temp.path().join("Backups");
+    std::fs::create_dir(&backups).unwrap();
+    symlink("/tmp", project.join("Packages/linked")).unwrap();
+    symlink("/tmp", project.join("root-link")).unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+    std::fs::write(project.join("Assets").join(name), "").unwrap();
+    // generated by Unity, so nothing is lost
+    symlink("/tmp", project.join("Temp")).unwrap();
+    symlink("/tmp", project.join("Library/PackageCache")).unwrap();
+
+    let mut skipped = create_backup(&project, &backups, &options, |_| {})
+        .await
+        .unwrap()
+        .skipped;
+    skipped.sort();
+    assert_eq!(
+        skipped,
+        ["Assets/bad\u{fffd}.txt", "Packages/linked", "root-link"]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -328,7 +460,8 @@ async fn zip_best_is_written_at_level_9() {
         |_| {},
     )
     .await
-    .unwrap();
+    .unwrap()
+    .path;
     let file = tokio::fs::File::open(&archive).await.unwrap();
     let archive = ZipArchiveReader::open(futures::io::BufReader::new(file.compat()))
         .await

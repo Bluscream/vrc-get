@@ -11,13 +11,15 @@ use crate::commands::async_command::*;
 use crate::commands::prelude::*;
 use crate::commands::project::TauriPendingProjectChanges;
 use crate::utils::{default_project_path, project_backup_path};
+use log::info;
 use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, State, Window};
 use vrc_get_vpm::backup::{
-    AlcomBackupMetadata, extract_backup, format_bytes, is_backup_archive, read_backup_metadata,
+    AlcomBackupMetadata, RestoredBackup, format_bytes, is_backup_archive, is_restorable_backup,
+    read_backup_metadata, restore_backup,
 };
 use vrc_get_vpm::environment::ProjectManagement;
 use vrc_get_vpm::io::DefaultEnvironmentIo;
@@ -41,6 +43,7 @@ pub struct TauriBackupInfo {
     pub path: String,
     pub size_bytes: u64,
     pub last_modified: u64,
+    pub restorable: bool,
 }
 
 #[derive(Clone, serde::Serialize, Type)]
@@ -92,20 +95,35 @@ pub async fn environment_read_backup_metadata(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn environment_delete_backup(backup_path: String) -> Result<(), RustError> {
-    let path = Path::new(&backup_path);
-    if !path.exists() {
-        return Err(RustError::unrecoverable_str(format!(
-            "Backup file does not exist: {backup_path}"
-        )));
-    }
-    if !is_backup_archive(path) {
-        return Err(RustError::unrecoverable_str(format!(
-            "Not a backup file: {backup_path}"
-        )));
-    }
-    tokio::fs::remove_file(path).await?;
+pub async fn environment_delete_backup(
+    settings: State<'_, SettingsState>,
+    io: State<'_, DefaultEnvironmentIo>,
+    backup_path: String,
+) -> Result<(), RustError> {
+    let mut settings = settings.load_mut(io.inner()).await?;
+    let backup_dir = PathBuf::from(project_backup_path(&mut settings));
+    settings.maybe_save().await?;
+
+    let path = PathBuf::from(backup_path);
+    ensure_backup_in(&backup_dir, &path)?;
+    info!("moving backup to trash: {}", path.display());
+    crate::os::trash_delete(path).await?;
     Ok(())
+}
+
+/// Ensures `path` is a backup archive directly in `backup_dir`, so nothing else can be deleted.
+fn ensure_backup_in(backup_dir: &Path, path: &Path) -> Result<(), RustError> {
+    let in_backup_dir = path.parent().is_some_and(|parent| {
+        matches!((parent.canonicalize(), backup_dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    });
+    if in_backup_dir && path.is_file() && is_backup_archive(path) {
+        Ok(())
+    } else {
+        Err(RustError::unrecoverable_str(format!(
+            "Not a backup in the backup folder: {}",
+            path.display()
+        )))
+    }
 }
 
 #[tauri::command]
@@ -141,6 +159,7 @@ pub async fn environment_list_backups(
             path: path.to_string_lossy().into_owned(),
             size_bytes: metadata.len(),
             last_modified,
+            restorable: is_restorable_backup(&path),
         });
     }
 
@@ -148,28 +167,16 @@ pub async fn environment_list_backups(
     Ok(result)
 }
 
-/// Creates the directory to restore a backup into.
+/// Returns the path of the directory to restore a backup into.
 ///
 /// `name` comes from the user or from the metadata of the archive, so it must not lead out of `parent`.
-async fn create_restore_directory(parent: &Path, name: &str) -> Result<PathBuf, RustError> {
+fn restore_destination(parent: &Path, name: &str) -> Result<PathBuf, RustError> {
     let mut components = Path::new(name).components();
-    let (Some(Component::Normal(name)), None) = (components.next(), components.next()) else {
-        return Err(RustError::unrecoverable_str(format!(
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) => Ok(parent.join(name)),
+        _ => Err(RustError::unrecoverable_str(format!(
             "Invalid project folder name: {name}"
-        )));
-    };
-
-    let dest_dir = parent.join(name);
-    crate::commands::create_dir_all_with_err(parent).await?;
-    match tokio::fs::create_dir(&dest_dir).await {
-        Ok(()) => Ok(dest_dir),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(RustError::unrecoverable_str(format!(
-                "Target project directory already exists: {}",
-                dest_dir.display()
-            )))
-        }
-        Err(e) => Err(e.into()),
+        ))),
     }
 }
 
@@ -209,13 +216,11 @@ pub async fn environment_restore_backup(
             let folder_name = custom_name
                 .or_else(|| Some(zip_path.file_stem()?.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| "RestoredProject".to_string());
-            let dest_dir = create_restore_directory(&projects_dir, &folder_name).await?;
+            let dest_dir = restore_destination(&projects_dir, &folder_name)?;
+            crate::commands::create_dir_all_with_err(&projects_dir).await?;
 
-            if let Err(e) = extract_with_progress(zip_path, &dest_dir, &ctx).await {
-                // We have created the directory just before, so there is nothing of the user in it.
-                tokio::fs::remove_dir_all(&dest_dir).await.ok();
-                return Err(e);
-            }
+            // The restored directory is removed again if anything fails until it's in the list.
+            let restored = restore_with_progress(zip_path, &dest_dir, &ctx).await?;
 
             let dest_path = dest_dir.to_string_lossy().into_owned();
             let unity_project = load_project(dest_path.clone()).await?;
@@ -228,6 +233,7 @@ pub async fn environment_restore_backup(
                     .await?;
                 settings_mut.finish();
             }
+            restored.keep();
 
             if !unity_project.should_resolve() {
                 return Ok(TauriRestoreResult {
@@ -238,34 +244,39 @@ pub async fn environment_restore_backup(
                 });
             }
 
-            let packages = packages
-                .load(settings.inner(), &io, &http, &config, app_handle)
-                .await?;
             let mut missing_dependencies = Vec::new();
             let missing_dependencies_ref = &mut missing_dependencies;
             let unity_project = &unity_project;
-
-            let pending_changes = changes
-                .build_changes_no_list(
-                    &packages,
-                    |collection| async move {
-                        let (changes, missing) = unity_project
-                            .resolve_request_partial(collection, true)
-                            .await?;
-                        *missing_dependencies_ref = missing
-                            .into_iter()
-                            .map(|(package, range)| format!("{package}@{range}"))
-                            .collect();
-                        Ok::<_, RustError>(changes)
-                    },
-                    TauriPendingProjectChanges::new,
-                )
-                .await?;
+            let pending_changes = async {
+                let packages = packages
+                    .load(settings.inner(), &io, &http, &config, app_handle)
+                    .await?;
+                changes
+                    .build_changes_no_list(
+                        &packages,
+                        |collection| async move {
+                            let (changes, missing) = unity_project
+                                .resolve_request_partial(collection, true)
+                                .await?;
+                            *missing_dependencies_ref = missing
+                                .into_iter()
+                                .map(|(package, range)| format!("{package}@{range}"))
+                                .collect();
+                            Ok::<_, RustError>(changes)
+                        },
+                        TauriPendingProjectChanges::new,
+                    )
+                    .await
+            }
+            .await
+            // The project is restored, so this is not a failure of restoring. RustError has logged
+            // the error, which shows a toast, and the project page offers to resolve again.
+            .ok();
 
             Ok(TauriRestoreResult {
                 dest_path,
                 should_resolve: true,
-                pending_changes: Some(pending_changes).filter(|c| !c.is_empty()),
+                pending_changes: pending_changes.filter(|c| !c.is_empty()),
                 missing_dependencies,
             })
         })
@@ -273,17 +284,17 @@ pub async fn environment_restore_backup(
     .await
 }
 
-async fn extract_with_progress(
+async fn restore_with_progress(
     archive: &Path,
     destination: &Path,
     ctx: &AsyncCommandContext<TauriRestoreBackupProgress>,
-) -> Result<(), RustError> {
+) -> Result<RestoredBackup, RustError> {
     const EMIT_INTERVAL: Duration = Duration::from_millis(150);
 
     let start_time = Instant::now();
     let mut last_emit = start_time;
 
-    extract_backup(archive, destination, |progress| {
+    let restored = restore_backup(archive, destination, |progress| {
         if last_emit.elapsed() < EMIT_INTERVAL && progress.proceed != progress.total {
             return;
         }
@@ -308,28 +319,57 @@ async fn extract_with_progress(
     })
     .await?;
 
-    Ok(())
+    Ok(restored)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn restores_only_into_a_new_directory_inside_the_projects_directory() {
-        let temp = tempfile::tempdir().unwrap();
-        let projects = temp.path().join("Projects");
+    #[test]
+    fn restores_only_inside_the_projects_directory() {
+        let projects = Path::new("Projects");
 
         for bad in ["", ".", "..", "../outside", "nested/name", "/absolute"] {
             assert!(
-                create_restore_directory(&projects, bad).await.is_err(),
+                restore_destination(projects, bad).is_err(),
                 "{bad:?} must be rejected"
             );
         }
+        assert_eq!(
+            restore_destination(projects, "Avatar").ok(),
+            Some(projects.join("Avatar"))
+        );
+    }
 
-        let created = create_restore_directory(&projects, "Avatar").await.unwrap();
-        assert_eq!(created, projects.join("Avatar"));
-        assert!(created.is_dir());
-        assert!(create_restore_directory(&projects, "Avatar").await.is_err());
+    #[test]
+    fn deletes_only_archives_in_the_backup_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let backups = temp.path().join("Backups");
+        std::fs::create_dir_all(backups.join("nested")).unwrap();
+        let create = |path: &str| {
+            let path = temp.path().join(path);
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+
+        let backup = create("Backups/a.zip");
+        assert!(ensure_backup_in(&backups, &backup).is_ok());
+
+        for bad in [
+            create("outside.zip"),
+            create("Backups/nested/b.zip"),
+            create("Backups/notes.txt"),
+            backups.join("../outside.zip"),
+            backups.join("missing.zip"),
+            backups.join("nested"),
+        ] {
+            assert!(
+                ensure_backup_in(&backups, &bad).is_err(),
+                "{} must be rejected",
+                bad.display()
+            );
+        }
+        assert!(ensure_backup_in(&temp.path().join("missing"), &backup).is_err());
     }
 }

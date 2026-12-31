@@ -18,7 +18,9 @@ import { callAsyncCommand } from "@/lib/call-async-command";
 import type { DialogContext } from "@/lib/dialog";
 import { tc } from "@/lib/i18n";
 import { nameFromPath } from "@/lib/os";
-import { toastNormal, toastSuccess } from "@/lib/toast";
+import { toastNormal, toastSuccess, toastWarning } from "@/lib/toast";
+
+const MAX_SKIPPED_NAMES = 5;
 
 export function BackupProjectDialog({
 	projectPath,
@@ -67,6 +69,17 @@ export function BackupProjectDialog({
 								}),
 							);
 						}
+					}
+					// Shown even with header, since the backup is incomplete.
+					if (x !== "cancelled" && x.skipped.length > 0) {
+						toastWarning(
+							tc("projects:toast:backup skipped entries", {
+								count: x.skipped.length,
+								names:
+									x.skipped.slice(0, MAX_SKIPPED_NAMES).join(", ") +
+									(x.skipped.length > MAX_SKIPPED_NAMES ? ", ..." : ""),
+							}),
+						);
 					}
 					return x === "cancelled" ? x : null;
 				})

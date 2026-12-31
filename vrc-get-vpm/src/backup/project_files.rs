@@ -21,6 +21,8 @@ pub struct FileSystemTree {
     relative_path: String,
     absolute_path: PathBuf,
     children: Vec<FileSystemTree>,
+    // relative paths of the entries of this directory we cannot process
+    skipped: Vec<String>,
 }
 
 impl FileSystemTree {
@@ -30,6 +32,7 @@ impl FileSystemTree {
             relative_path,
             absolute_path,
             children: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 
@@ -37,12 +40,14 @@ impl FileSystemTree {
         relative_path: String,
         absolute_path: PathBuf,
         children: Vec<FileSystemTree>,
+        skipped: Vec<String>,
     ) -> Self {
         assert!(relative_path.is_empty() || relative_path.ends_with('/'));
         Self {
             relative_path,
             absolute_path,
             children,
+            skipped,
         }
     }
 
@@ -69,6 +74,15 @@ impl FileSystemTree {
         FileSystemTreeIter {
             back: self.children.iter(),
         }
+    }
+
+    /// Relative paths of the entries that are not in the tree since we cannot process them:
+    /// links and files with a non-unicode name. Entries excluded on purpose are not included.
+    pub fn skipped(&self) -> Vec<String> {
+        std::iter::once(self)
+            .chain(self.recursive())
+            .flat_map(|tree| tree.skipped.iter().cloned())
+            .collect()
     }
 
     /// Count all files and directories in the tree excluding the root
@@ -129,11 +143,16 @@ pub async fn collect_notable_project_files_tree(
 
         // relative, entry, is_dir
         let mut entries = Vec::new();
+        let mut skipped = Vec::new();
 
         while let Some(entry) = read_dir.next_entry().await? {
             let Ok(file_name) = entry.file_name().into_string() else {
                 // non-utf8 file name
                 warn!("skipping non-utf8 file name: {}", entry.path().display());
+                if !(backup && relative.starts_with_ascii_ignore("library")) {
+                    let name = entry.file_name();
+                    skipped.push(format!("{relative}{}", name.to_string_lossy()));
+                }
                 continue;
             };
             log::trace!("process: {relative}{file_name}");
@@ -144,6 +163,9 @@ pub async fn collect_notable_project_files_tree(
                 // skip symlink
                 // TODO: further handling
                 warn!("skipping symlink: {}", entry.path().display());
+                if !is_generated(&relative, &file_name, backup) {
+                    skipped.push(format!("{relative}{file_name}"));
+                }
                 continue;
             }
 
@@ -242,7 +264,9 @@ pub async fn collect_notable_project_files_tree(
         }))
         .await?;
 
-        Ok(FileSystemTree::new_dir(relative, absolute, children))
+        Ok(FileSystemTree::new_dir(
+            relative, absolute, children, skipped,
+        ))
     }
 
     let excluded_packages = if exclude_vpm {
@@ -272,6 +296,17 @@ pub async fn collect_notable_project_files_tree(
         semaphore,
     )
     .await
+}
+
+/// Whether nothing is lost if we skip the link, since Unity generates the contents again.
+fn is_generated(relative: &str, name: &str, backup: bool) -> bool {
+    let in_root =
+        |names: &[&str]| relative.is_empty() && names.iter().any(|x| name.eq_ignore_ascii_case(x));
+    in_root(&["logs", "obj", "temp"])
+        || name.eq_ignore_ascii_case(".git")
+        || backup
+            && (relative.starts_with_ascii_ignore("library")
+                || relative.is_empty() && name.starts_with_ascii_ignore("library"))
 }
 
 trait StrExt {

@@ -23,7 +23,7 @@ import {
 	RefreshCw,
 	Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -57,7 +57,7 @@ import {
 } from "@/lib/bindings";
 import { callAsyncCommand } from "@/lib/call-async-command";
 import { tc } from "@/lib/i18n";
-import { toastError, toastSuccess } from "@/lib/toast";
+import { toastSuccess, toastThrownError } from "@/lib/toast";
 
 export const Route = createFileRoute("/_main/backups/")({
 	component: BackupsPage,
@@ -119,36 +119,46 @@ function BackupsPage() {
 		);
 	}, [backupsQuery.data, searchQuery]);
 
-	const handleOpenRestoreModal = (backup: TauriBackupInfo) => {
+	// Identifies the opened dialog, to ignore metadata loaded for a previous one
+	const metadataRequestRef = useRef(0);
+
+	const handleOpenRestoreModal = async (backup: TauriBackupInfo) => {
+		metadataRequestRef.current += 1;
+		const request = metadataRequestRef.current;
+
 		setSelectedBackup(backup);
-		const defaultStem = backup.file_name.replace(/\.(zip|tar|gz)$/i, "");
+		const defaultStem = backup.file_name.replace(/\.zip$/i, "");
 		setCustomFolderName(defaultStem);
 		setRestoreProgress(null);
 		setIsRestoring(false);
 		setBackupMetadata(null);
 		setIsLoadingMetadata(true);
 
-		commands
-			.environmentReadBackupMetadata(backup.path)
-			.then((meta) => {
-				setBackupMetadata(meta);
-				if (meta?.project_name) {
-					setCustomFolderName(meta.project_name);
-				}
-			})
-			.catch((err) => {
-				console.warn("Failed to read backup metadata:", err);
-			})
-			.finally(() => {
-				setIsLoadingMetadata(false);
-			});
+		let metadata: TauriBackupMetadata | null = null;
+		try {
+			metadata = await commands.environmentReadBackupMetadata(backup.path);
+		} catch (err) {
+			console.warn("Failed to read backup metadata:", err);
+		}
+
+		if (metadataRequestRef.current !== request) return;
+		setBackupMetadata(metadata);
+		setIsLoadingMetadata(false);
+		const projectName = metadata?.project_name;
+		if (projectName) {
+			// Keep the name if the user has already changed it.
+			setCustomFolderName((name) =>
+				name === defaultStem ? projectName : name,
+			);
+		}
 	};
 
 	const handleOpenBackupDir = async (backup: TauriBackupInfo) => {
 		try {
 			await commands.utilOpen(backup.path, "OpenParentIfNotExists");
 		} catch (err) {
-			toastError(`Failed to open backup folder: ${String(err)}`);
+			console.error(err);
+			toastThrownError(err);
 		}
 	};
 
@@ -161,7 +171,8 @@ function BackupsPage() {
 			setBackupToDelete(null);
 			void backupsQuery.refetch();
 		} catch (err) {
-			toastError(`Failed to delete backup: ${String(err)}`);
+			console.error(err);
+			toastThrownError(err);
 		} finally {
 			setIsDeleting(false);
 		}
@@ -205,7 +216,8 @@ function BackupsPage() {
 			.catch((err) => {
 				setIsRestoring(false);
 				setRestoreProgress(null);
-				toastError(`Failed to restore backup: ${String(err)}`);
+				console.error(err);
+				toastThrownError(err);
 			});
 	};
 
@@ -225,7 +237,8 @@ function BackupsPage() {
 			});
 			setRestoreResult(null);
 		} catch (err) {
-			toastError(`Failed to install packages: ${String(err)}`);
+			console.error(err);
+			toastThrownError(err);
 		} finally {
 			setIsApplyingChanges(false);
 		}
@@ -321,6 +334,12 @@ function BackupsPage() {
 										<div className="text-xs text-muted-foreground font-mono truncate max-w-md">
 											{backup.path}
 										</div>
+										{!backup.restorable && (
+											<div className="text-xs text-warning whitespace-normal">
+												ALCOM can only restore .zip backups. Extract this
+												archive with another tool.
+											</div>
+										)}
 									</td>
 									<td className="p-3 whitespace-nowrap text-muted-foreground">
 										{formatDate(backup.last_modified)}
@@ -335,7 +354,8 @@ function BackupsPage() {
 													size="sm"
 													variant="default"
 													className="rounded-r-none"
-													onClick={() => handleOpenRestoreModal(backup)}
+													disabled={!backup.restorable}
+													onClick={() => void handleOpenRestoreModal(backup)}
 												>
 													<ArchiveRestore className="h-4 w-4 mr-1.5" />
 													Restore
@@ -396,8 +416,8 @@ function BackupsPage() {
 						<p className="text-xs text-muted-foreground mt-1.5 font-mono truncate">
 							{backupToDelete?.path}
 						</p>
-						<p className="text-xs text-destructive mt-2 font-semibold">
-							This action cannot be undone.
+						<p className="text-xs text-muted-foreground mt-2">
+							The file will be moved to the trash.
 						</p>
 					</div>
 

@@ -7,7 +7,7 @@
  * file, You can obtain one at http://mozilla.org.
  */
 
-use super::compressor::parallel_compress_zip;
+use super::compressor::{OnProgress, parallel_compress_zip};
 use super::{
     AlcomBackupMetadata, AlcomBackupSettings, AlcomPackageInfo, AlcomSystemInfo,
     BACKUP_METADATA_FILE_NAME, collect_notable_project_files_tree,
@@ -103,7 +103,16 @@ pub struct BackupProgress {
     pub bytes_per_sec: u64,
 }
 
-/// Creates a backup of the project in `backup_dir`, and returns the path of the created archive.
+/// The backup created by [`create_backup`]
+#[derive(Debug, Clone)]
+pub struct CreatedBackup {
+    pub path: PathBuf,
+    /// The relative paths of the entries that cannot be stored in the archive:
+    /// links and files with a non-unicode name.
+    pub skipped: Vec<String>,
+}
+
+/// Creates a backup of the project in `backup_dir`.
 ///
 /// `project_dir` must be absolute. No incomplete archive is left if this fails or is cancelled.
 pub async fn create_backup(
@@ -111,7 +120,7 @@ pub async fn create_backup(
     backup_dir: &Path,
     options: &BackupOptions,
     on_progress: impl Fn(BackupProgress) + Send + Sync + 'static,
-) -> io::Result<PathBuf> {
+) -> io::Result<CreatedBackup> {
     let project_name = (project_dir.file_name().and_then(|x| x.to_str())).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -123,7 +132,30 @@ pub async fn create_backup(
         "{project_name}-{timestamp}.zip",
         timestamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H-%M-%S"),
     ));
-    let metadata = collect_metadata(project_dir, project_name, &backup_path, options).await;
+    let skipped = write_archive(
+        project_dir,
+        project_name,
+        &backup_path,
+        options,
+        Arc::new(on_progress),
+    )
+    .await?;
+
+    Ok(CreatedBackup {
+        path: backup_path,
+        skipped,
+    })
+}
+
+/// Creates the archive at `backup_path`, and returns the skipped entries.
+async fn write_archive(
+    project_dir: &Path,
+    project_name: &str,
+    backup_path: &Path,
+    options: &BackupOptions,
+    on_progress: OnProgress,
+) -> io::Result<Vec<String>> {
+    let metadata = collect_metadata(project_dir, project_name, backup_path, options).await;
     let metadata = serde_json::to_vec_pretty(&metadata)?;
 
     info!("Collecting files to backup {}...", project_dir.display());
@@ -140,28 +172,26 @@ pub async fn create_backup(
         file_tree.count_all(),
     );
 
-    if tokio::fs::try_exists(&backup_path).await? {
-        // Check before RemoveOnDrop so that we never remove a file created by others.
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("{} already exists", backup_path.display()),
-        ));
-    }
-    let remove_on_drop = RemoveOnDrop(&backup_path);
+    let skipped = file_tree.skipped();
+
+    // RemoveOnDrop is only for the file we have created, never for an archive created by others.
+    // Not the async version, since it might create the file after we are cancelled.
+    let file = std::fs::File::create_new(backup_path)?;
+    let remove_on_drop = RemoveOnDrop(backup_path);
     let (compression, deflate_option) = options.format.compression();
     parallel_compress_zip(
         (BACKUP_METADATA_FILE_NAME, &metadata),
         file_tree,
-        &backup_path,
+        file.into(),
         compression,
         deflate_option,
-        Arc::new(on_progress),
+        on_progress,
     )
     .await?;
     std::mem::forget(remove_on_drop);
 
     info!("backup finished in {:?}", start.elapsed());
-    Ok(backup_path)
+    Ok(skipped)
 }
 
 async fn collect_metadata(
@@ -227,6 +257,27 @@ mod tests {
             assert_eq!(format.as_str().parse(), Ok(format));
         }
         assert!("tar".parse::<BackupFormat>().is_err());
+    }
+
+    #[tokio::test]
+    async fn never_touches_an_archive_created_by_others() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Project");
+        std::fs::create_dir_all(project.join("Assets")).unwrap();
+        let archive = temp.path().join("archive.zip");
+        std::fs::write(&archive, "of another backup").unwrap();
+        let options = BackupOptions {
+            format: BackupFormat::ZipFast,
+            exclude_vpm_packages: false,
+            app_version: "1.0.0".into(),
+        };
+
+        let error = write_archive(&project, "Project", &archive, &options, Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&archive).unwrap(), b"of another backup");
     }
 
     #[test]

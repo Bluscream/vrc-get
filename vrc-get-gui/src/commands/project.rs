@@ -851,6 +851,8 @@ impl From<BackupProgress> for TauriCreateBackupProgress {
 #[derive(Serialize, specta::Type, Clone)]
 pub struct TauriCreateBackupResult {
     backup_path: String,
+    // links and files with a non-unicode name, which are not in the backup
+    skipped: Vec<String>,
 }
 
 #[tauri::command]
@@ -880,7 +882,7 @@ pub async fn project_create_backup(
             super::create_dir_all_with_err(&backup_dir).await?;
 
             info!("backup project: {project_path} with {format}");
-            let backup_path = create_backup(
+            let created = create_backup(
                 Path::new(&project_path),
                 Path::new(&backup_dir),
                 &BackupOptions {
@@ -895,7 +897,8 @@ pub async fn project_create_backup(
             .await?;
 
             Ok(TauriCreateBackupResult {
-                backup_path: backup_path.to_string_lossy().into_owned(),
+                backup_path: created.path.to_string_lossy().into_owned(),
+                skipped: created.skipped,
             })
         })
     })

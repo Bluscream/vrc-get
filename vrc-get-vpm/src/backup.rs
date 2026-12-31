@@ -12,8 +12,9 @@
 mod compressor;
 mod create;
 mod project_files;
+mod restore;
 
-use crate::io::{self, DefaultProjectIo};
+use crate::io;
 pub use crate::utils::ExtractProgress;
 use async_zip::base::read1::seek::ZipArchiveReader;
 use futures::prelude::*;
@@ -23,8 +24,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
-pub use create::{BackupFormat, BackupOptions, BackupProgress, UnknownBackupFormat, create_backup};
+pub use create::{
+    BackupFormat, BackupOptions, BackupProgress, CreatedBackup, UnknownBackupFormat, create_backup,
+};
 pub use project_files::{FileSystemTree, collect_notable_project_files_tree};
+pub use restore::{RestoredBackup, restore_backup};
 
 /// The name of the metadata file at the root of a backup archive.
 pub const BACKUP_METADATA_FILE_NAME: &str = "alcom.backup.json";
@@ -119,6 +123,12 @@ pub fn is_backup_archive(path: &Path) -> bool {
     })
 }
 
+/// Whether [`restore_backup`] supports the type of the archive.
+pub fn is_restorable_backup(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const K: f64 = 1024.0;
     let b = bytes as f64;
@@ -130,27 +140,5 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.2} MB", b / (K * K))
     } else {
         format!("{:.2} GB", b / (K * K * K))
-    }
-}
-
-/// Extracts a backup archive to `destination`, which should be a new directory.
-///
-/// The metadata describes the archive, not the project, so it is not left in `destination`.
-pub async fn extract_backup(
-    archive: &Path,
-    destination: &Path,
-    on_progress: impl FnMut(ExtractProgress<'_>),
-) -> io::Result<()> {
-    crate::utils::extract_zip_with_progress(
-        open_archive(archive).await?,
-        &DefaultProjectIo::new(destination.into()),
-        Path::new(""),
-        on_progress,
-    )
-    .await?;
-
-    match tokio::fs::remove_file(destination.join(BACKUP_METADATA_FILE_NAME)).await {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
     }
 }

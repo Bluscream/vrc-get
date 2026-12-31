@@ -280,6 +280,7 @@ export type TauriBackupInfo = {
 	path: string,
 	size_bytes: number,
 	last_modified: number,
+	restorable: boolean,
 };
 
 export type TauriBackupMetadata = {
@@ -332,6 +333,7 @@ export type TauriCreateBackupProgress = {
 
 export type TauriCreateBackupResult = {
 	backup_path: string,
+	skipped: string[],
 };
 
 export type TauriCreateProjectResult = { type: "Successful" } | { type: "MissingUnityPackages"; paths: string[] };

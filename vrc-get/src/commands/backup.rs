@@ -12,8 +12,8 @@ use clap::{Parser, Subcommand};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use vrc_get_vpm::backup::{
-    BackupFormat, BackupOptions, create_backup, extract_backup, format_bytes, is_backup_archive,
-    read_backup_metadata,
+    BackupFormat, BackupOptions, create_backup, format_bytes, is_backup_archive,
+    read_backup_metadata, restore_backup,
 };
 use vrc_get_vpm::environment::Settings;
 use vrc_get_vpm::io::DefaultEnvironmentIo;
@@ -144,8 +144,17 @@ impl Create {
         })
         .await;
         show_progress("");
-        let path = result.exit_context("creating the backup");
-        println!("Created {}", path.display());
+        let created = result.exit_context("creating the backup");
+        println!("Created {}", created.path.display());
+        if !created.skipped.is_empty() {
+            eprintln!(
+                "warning: {} links or files with unsupported names are not in the backup:",
+                created.skipped.len()
+            );
+            for path in created.skipped {
+                eprintln!("- {path}");
+            }
+        }
     }
 }
 
@@ -224,16 +233,6 @@ impl Restore {
             .await
             .exit_context("reading the backup");
 
-        if let Some(parent) = target_dir.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .exit_context("creating the parent directory");
-        }
-        // This fails if the directory exists, so we never overwrite another project.
-        tokio::fs::create_dir(&target_dir)
-            .await
-            .exit_context(&format!("creating {}", target_dir.display()));
-
         println!(
             "Restoring backup {} to {}...",
             self.backup_path.display(),
@@ -247,7 +246,7 @@ impl Restore {
             );
         }
 
-        let result = extract_backup(&self.backup_path, &target_dir, |progress| {
+        let result = restore_backup(&self.backup_path, &target_dir, |progress| {
             show_progress(&format!(
                 "Extracting ({}/{}): {} / {}",
                 progress.proceed,
@@ -258,11 +257,7 @@ impl Restore {
         })
         .await;
         show_progress("");
-        if let Err(e) = result {
-            // We have created the directory just before, so there is nothing of the user in it.
-            let _ = tokio::fs::remove_dir_all(&target_dir).await;
-            exit_with!("error extracting the backup: {e}");
-        }
+        result.exit_context("restoring the backup").keep();
         println!("Restored the backup to {}", target_dir.display());
     }
 }

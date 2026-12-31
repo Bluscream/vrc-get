@@ -13,7 +13,6 @@ use crate::utils::MapResultExt;
 use async_zip::base::write::ZipFileWriter;
 use async_zip::{Compression, DeflateOption, ZipEntryBuilder};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::fs::File;
@@ -162,11 +161,11 @@ impl WriteState {
     }
 }
 
-/// Compresses the files in `tree` to `destination`, following `first_entry` that is already in memory.
+/// Compresses the files in `tree` to the archive `file`, following `first_entry` that is already in memory.
 pub(super) async fn parallel_compress_zip(
     first_entry: (&str, &[u8]),
     tree: FileSystemTree,
-    destination: &Path,
+    file: File,
     compression: Compression,
     deflate_option: DeflateOption,
     on_progress: OnProgress,
@@ -191,7 +190,6 @@ pub(super) async fn parallel_compress_zip(
         bytes_per_sec: 0,
     });
 
-    let file = File::create_new(destination).await?;
     let mut writer = ZipFileWriter::with_tokio(file);
     let (name, data) = first_entry;
     writer
