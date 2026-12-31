@@ -10,13 +10,15 @@
 use crate::commands::async_command::*;
 use crate::commands::prelude::*;
 use crate::commands::project::TauriPendingProjectChanges;
-use crate::utils::{default_project_path, format_bytes, project_backup_path};
+use crate::utils::{default_project_path, project_backup_path};
 use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, State, Window};
-use vrc_get_vpm::backup::AlcomBackupMetadata;
+use vrc_get_vpm::backup::{
+    AlcomBackupMetadata, extract_backup, format_bytes, is_backup_archive, read_backup_metadata,
+};
 use vrc_get_vpm::environment::ProjectManagement;
 use vrc_get_vpm::io::DefaultEnvironmentIo;
 
@@ -82,7 +84,7 @@ pub async fn environment_read_backup_metadata(
     backup_path: String,
 ) -> Result<Option<TauriBackupMetadata>, RustError> {
     let path = PathBuf::from(backup_path);
-    let metadata = vrc_get_vpm::backup::read_backup_metadata(&path)
+    let metadata = read_backup_metadata(&path)
         .await
         .map_err(|e| RustError::unrecoverable_str(format!("Failed to read metadata: {e}")))?;
     Ok(metadata.map(Into::into))
@@ -95,6 +97,11 @@ pub async fn environment_delete_backup(backup_path: String) -> Result<(), RustEr
     if !path.exists() {
         return Err(RustError::unrecoverable_str(format!(
             "Backup file does not exist: {backup_path}"
+        )));
+    }
+    if !is_backup_archive(path) {
+        return Err(RustError::unrecoverable_str(format!(
+            "Not a backup file: {backup_path}"
         )));
     }
     tokio::fs::remove_file(path).await?;
@@ -120,33 +127,24 @@ pub async fn environment_list_backups(
     let mut read_dir = tokio::fs::read_dir(backup_path).await?;
     while let Some(entry) = read_dir.next_entry().await? {
         let path = entry.path();
-        if path.is_file() {
-            if let Some(ext) = path.extension() {
-                let ext_str = ext.to_string_lossy();
-                if ext_str.eq_ignore_ascii_case("zip")
-                    || ext_str.eq_ignore_ascii_case("tar")
-                    || ext_str.eq_ignore_ascii_case("gz")
-                {
-                    let metadata = entry.metadata().await?;
-                    let file_name = entry.file_name().to_string_lossy().to_string();
-                    let last_modified = metadata
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    result.push(TauriBackupInfo {
-                        file_name,
-                        path: path.to_string_lossy().to_string(),
-                        size_bytes: metadata.len(),
-                        last_modified,
-                    });
-                }
-            }
+        if !path.is_file() || !is_backup_archive(&path) {
+            continue;
         }
+        let metadata = entry.metadata().await?;
+        let last_modified = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        result.push(TauriBackupInfo {
+            file_name: entry.file_name().to_string_lossy().into_owned(),
+            path: path.to_string_lossy().into_owned(),
+            size_bytes: metadata.len(),
+            last_modified,
+        });
     }
 
-    result.sort_by(|a, b| b.last_modified.cmp(&a.last_modified));
+    result.sort_by_key(|backup| std::cmp::Reverse(backup.last_modified));
     Ok(result)
 }
 
@@ -285,7 +283,7 @@ async fn extract_with_progress(
     let start_time = Instant::now();
     let mut last_emit = start_time;
 
-    vrc_get_vpm::backup::extract_backup(archive, destination, |progress| {
+    extract_backup(archive, destination, |progress| {
         if last_emit.elapsed() < EMIT_INTERVAL && progress.proceed != progress.total {
             return;
         }
@@ -311,4 +309,27 @@ async fn extract_with_progress(
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn restores_only_into_a_new_directory_inside_the_projects_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = temp.path().join("Projects");
+
+        for bad in ["", ".", "..", "../outside", "nested/name", "/absolute"] {
+            assert!(
+                create_restore_directory(&projects, bad).await.is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+
+        let created = create_restore_directory(&projects, "Avatar").await.unwrap();
+        assert_eq!(created, projects.join("Avatar"));
+        assert!(created.is_dir());
+        assert!(create_restore_directory(&projects, "Avatar").await.is_err());
+    }
 }

@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use crate::commands::async_command::{AsyncCallResult, AsyncCommandContext, With, async_command};
 use crate::templates;
 use crate::templates::{CreateProjectErr, ProjectTemplateInfo};
-use crate::utils::{FileSystemTree, collect_notable_project_files_tree, default_project_path};
+use crate::utils::default_project_path;
 use futures::future::{join_all, try_join_all};
 use futures::prelude::*;
 use itertools::Itertools;
@@ -27,6 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Semaphore;
 use vrc_get_vpm::ProjectType;
+use vrc_get_vpm::backup::{FileSystemTree, collect_notable_project_files_tree};
 use vrc_get_vpm::environment::{
     InvalidRealProjectInformation, PackageInstaller, ProjectListMismatch, ProjectManagement,
     RealProjectInformation, UserProject, ValidRealProjectInformation, VccDatabaseConnection,

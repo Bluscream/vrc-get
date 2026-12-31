@@ -46,7 +46,6 @@ macro_rules! localizable_error {
 }
 
 mod async_command;
-pub(crate) use async_command::AsyncCommandContext;
 mod environment;
 mod project;
 mod start;
@@ -455,7 +454,6 @@ macro_rules! impl_from_error {
 
 impl_from_error!(
     io::Error,
-    async_zip::error::ZipError,
     vrc_get_vpm::environment::AddRepositoryErr,
     vrc_get_vpm::unity_project::RemovePackageErr,
     ProjectManagementError,
@@ -465,17 +463,6 @@ impl_from_error!(
 impl From<String> for RustError {
     fn from(value: String) -> Self {
         RustError::unrecoverable_str(value)
-    }
-}
-
-impl From<crate::compressor::CompressError> for RustError {
-    fn from(value: crate::compressor::CompressError) -> Self {
-        match value {
-            crate::compressor::CompressError::Io(e) => e.into(),
-            crate::compressor::CompressError::Zip(e) => e.into(),
-            crate::compressor::CompressError::TaskJoin(e) => RustError::unrecoverable(e),
-            crate::compressor::CompressError::Semaphore(e) => RustError::unrecoverable(e),
-        }
     }
 }
 

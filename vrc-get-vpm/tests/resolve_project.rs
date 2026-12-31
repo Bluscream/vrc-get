@@ -745,3 +745,48 @@ fn resolve_skipping_installed_missing_fails_if_not_locked_dependency_requires_an
         );
     })
 }
+
+#[test]
+fn resolve_partial_returns_found_and_missing_packages() {
+    block_on(async {
+        let project = VirtualProjectBuilder::new()
+            .add_dependency("com.anatawa12.package", Version::new(1, 0, 0))
+            .add_locked("com.anatawa12.package", Version::new(1, 0, 0), &[])
+            .add_locked("com.anatawa12.missing", Version::new(2, 0, 0), &[])
+            .add_locked("com.anatawa12.installed", Version::new(1, 0, 0), &[])
+            .add_package_json(
+                "com.anatawa12.installed",
+                r#"{"name": "com.anatawa12.installed", "version": "1.0.0"}"#,
+            )
+            .build()
+            .await
+            .unwrap();
+
+        let collection = PackageCollectionBuilder::new()
+            .add(PackageManifest::new(
+                "com.anatawa12.package",
+                Version::new(1, 0, 0),
+            ))
+            .build();
+
+        let (changes, missing) = project
+            .resolve_request_partial(&collection, true)
+            .await
+            .unwrap();
+
+        assert_len!(changes.package_changes(), 1);
+        let package = collection.get_package("com.anatawa12.package", Version::new(1, 0, 0));
+        assert_install_only(&changes, &package);
+        assert_eq!(
+            changes.skipped_missing(),
+            &[("com.anatawa12.installed".into(), Version::new(1, 0, 0))]
+        );
+        assert_eq!(
+            missing
+                .iter()
+                .map(|(name, range)| format!("{name}@{range}"))
+                .collect::<Vec<_>>(),
+            ["com.anatawa12.missing@=2.0.0"]
+        );
+    })
+}

@@ -23,12 +23,14 @@ futures = "0.3"
 hex = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 itertools = "0.16"
+jiff = "1"
 log = { version = "0.4", features = ['kv'] }
 pin-project-lite = "0.2"
 reqwest = { version = "0.13", features = ["stream"], default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
+sysinfo = "0.40.3"
 tokio-util = "0.7"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
@@ -56,6 +58,7 @@ plist = { version = "1", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 env_logger = "0.11.11"
 proptest = "1.12.0"
+tempfile = "3"
 
 [features]
 default = ["rustls", "vpm-profile-dir-env"]

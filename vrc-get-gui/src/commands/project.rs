@@ -10,13 +10,10 @@
 use crate::commands::DEFAULT_UNITY_ARGUMENTS;
 use crate::commands::async_command::*;
 use crate::commands::prelude::*;
-use crate::compressor::TauriCreateBackupProgress;
-use crate::compressor::parallel_compress_zip;
 use crate::config::GuiConfig;
 use crate::os::StartOptions;
 use crate::unity_process::with_unity_processes_for_project;
-use crate::utils::{collect_notable_project_files_tree, project_backup_path};
-use async_zip::{Compression, DeflateOption};
+use crate::utils::project_backup_path;
 use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
@@ -26,6 +23,7 @@ use std::str::FromStr;
 use tauri::{AppHandle, State, Window};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
+use vrc_get_vpm::backup::{BackupFormat, BackupOptions, BackupProgress, create_backup};
 use vrc_get_vpm::environment::{PackageInstaller, ProjectManagement};
 use vrc_get_vpm::io::{DefaultEnvironmentIo, IoTrait};
 use vrc_get_vpm::unity_project::pending_project_changes::{
@@ -827,121 +825,26 @@ pub async fn project_kill_unity(project_path: String) -> Result<bool, RustError>
     .unwrap()
 }
 
-async fn create_backup_zip(
-    backup_path: &Path,
-    project_path: &Path,
-    compression: Compression,
-    deflate_option: DeflateOption,
-    exclude_vpm: bool,
-    ctx: AsyncCommandContext<TauriCreateBackupProgress>,
-) -> Result<(), RustError> {
-    info!("Collecting files to backup {}...", project_path.display());
-
-    // Generate alcom.backup.json metadata in project directory
-    let metadata_path = project_path.join("alcom.backup.json");
-    {
-        let project_io =
-            vrc_get_vpm::io::DefaultProjectIo::new(project_path.to_path_buf().into_boxed_path());
-        let mut unity_version = None;
-        let mut vpm_deps = std::collections::BTreeMap::new();
-        let mut installed_pkgs = Vec::new();
-
-        if let Ok(unity_project) = vrc_get_vpm::UnityProject::load(project_io).await {
-            unity_version = Some(unity_project.unity_version().to_string());
-            for pkg in unity_project.locked_packages() {
-                vpm_deps.insert(pkg.name().to_string(), pkg.version().to_string());
-            }
-            for (name, pkg) in unity_project.installed_packages() {
-                installed_pkgs.push(vrc_get_vpm::backup::AlcomPackageInfo {
-                    name: name.to_string(),
-                    version: pkg.version().to_string(),
-                });
-            }
-        }
-
-        let now = jiff::Timestamp::now();
-        let project_name = project_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        let metadata = vrc_get_vpm::backup::AlcomBackupMetadata {
-            version: 1,
-            created_at: now.as_second().unsigned_abs(),
-            created_at_iso: now.to_string(),
-            alcom_version: env!("CARGO_PKG_VERSION").to_string(),
-            project_name,
-            project_path: project_path.to_string_lossy().to_string(),
-            backup_path: backup_path.to_string_lossy().to_string(),
-            unity_version,
-            vpm_dependencies: vpm_deps,
-            installed_packages: installed_pkgs,
-            system_info: vrc_get_vpm::backup::AlcomSystemInfo {
-                os: std::env::consts::OS.to_string(),
-                arch: std::env::consts::ARCH.to_string(),
-            },
-            settings: vrc_get_vpm::backup::AlcomBackupSettings {
-                backup_format: match compression {
-                    Compression::Stored => "zip-store".to_string(),
-                    _ => "zip".to_string(),
-                },
-                exclude_vpm_packages_from_backup: exclude_vpm,
-            },
-        };
-
-        if let Ok(json_str) = serde_json::to_string_pretty(&metadata) {
-            let _ = tokio::fs::write(&metadata_path, json_str).await;
-        }
-    }
-
-    let start = std::time::Instant::now();
-    let file_tree =
-        collect_notable_project_files_tree(PathBuf::from(project_path), exclude_vpm, true).await?;
-
-    let total_files = file_tree.count_all();
-
-    info!(
-        "Collecting files took {}, starting creating archive with {total_files} files...",
-        start.elapsed().as_secs_f64()
-    );
-
-    let result = parallel_compress_zip(
-        file_tree,
-        backup_path.to_path_buf(),
-        compression,
-        deflate_option,
-        ctx,
-    )
-    .await;
-
-    // Clean up temporary alcom.backup.json from project directory
-    let _ = tokio::fs::remove_file(&metadata_path).await;
-
-    result?;
-
-    info!(
-        "Creating backup archive for {} finished!",
-        project_path.display()
-    );
-
-    Ok(())
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct TauriCreateBackupProgress {
+    total: usize,
+    proceed: usize,
+    last_proceed: String,
+    written_bytes: u64,
+    total_bytes: u64,
+    bytes_per_sec: u64,
 }
 
-struct RemoveOnDrop<'a>(&'a Path);
-
-impl<'a> RemoveOnDrop<'a> {
-    fn new(path: &'a Path) -> Self {
-        RemoveOnDrop(path)
-    }
-
-    fn forget(self) {
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for RemoveOnDrop<'_> {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0);
+impl From<BackupProgress> for TauriCreateBackupProgress {
+    fn from(value: BackupProgress) -> Self {
+        Self {
+            total: value.total,
+            proceed: value.proceed,
+            last_proceed: value.last_proceed,
+            written_bytes: value.written_bytes,
+            total_bytes: value.total_bytes,
+            bytes_per_sec: value.bytes_per_sec,
+        }
     }
 }
 
@@ -961,7 +864,7 @@ pub async fn project_create_backup(
     project_path: String,
 ) -> Result<AsyncCallResult<TauriCreateBackupProgress, TauriCreateBackupResult>, RustError> {
     async_command(channel, window, async {
-        let backup_format = config.get().backup_format.to_ascii_lowercase();
+        let backup_format = config.get().backup_format.clone();
         let exclude_vpm = config.get().exclude_vpm_packages_from_backup;
 
         let mut settings = settings.load_mut(io.inner()).await?;
@@ -969,93 +872,28 @@ pub async fn project_create_backup(
         settings.maybe_save().await?;
 
         With::<TauriCreateBackupProgress>::continue_async(move |ctx| async move {
-            let project_name = Path::new(&project_path)
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap();
-
-            let backup_name = format!(
-                "{project_name}-{timestamp}",
-                project_name = project_name,
-                timestamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H-%M-%S"),
-            );
+            let format = backup_format.parse().unwrap_or_else(|_| {
+                warn!("unknown backup format: {backup_format}, using zip-fast");
+                BackupFormat::ZipFast
+            });
 
             super::create_dir_all_with_err(&backup_dir).await?;
 
-            log::info!("backup project: {project_name} with {backup_format}");
-            let timer = std::time::Instant::now();
+            info!("backup project: {project_path} with {format}");
+            let backup_path = create_backup(
+                Path::new(&project_path),
+                Path::new(&backup_dir),
+                &BackupOptions {
+                    format,
+                    exclude_vpm_packages: exclude_vpm,
+                    app_version: env!("CARGO_PKG_VERSION").to_string(),
+                },
+                move |progress| {
+                    let _ = ctx.emit(progress.into());
+                },
+            )
+            .await?;
 
-            let backup_path: PathBuf;
-            let remove_on_drop: RemoveOnDrop;
-            match backup_format.as_str() {
-                "zip-store" => {
-                    backup_path = Path::new(&backup_dir)
-                        .join(&backup_name)
-                        .with_added_extension("zip");
-                    remove_on_drop = RemoveOnDrop::new(&backup_path);
-                    create_backup_zip(
-                        &backup_path,
-                        project_path.as_ref(),
-                        Compression::Stored,
-                        DeflateOption::Fast, // unused
-                        exclude_vpm,
-                        ctx,
-                    )
-                    .await?;
-                }
-                "default" | "zip-fast" => {
-                    backup_path = Path::new(&backup_dir)
-                        .join(&backup_name)
-                        .with_added_extension("zip");
-                    remove_on_drop = RemoveOnDrop::new(&backup_path);
-                    create_backup_zip(
-                        &backup_path,
-                        project_path.as_ref(),
-                        Compression::Deflate,
-                        DeflateOption::Other(1),
-                        exclude_vpm,
-                        ctx,
-                    )
-                    .await?;
-                }
-                "zip-best" => {
-                    backup_path = Path::new(&backup_dir)
-                        .join(&backup_name)
-                        .with_added_extension("zip");
-                    remove_on_drop = RemoveOnDrop::new(&backup_path);
-                    create_backup_zip(
-                        &backup_path,
-                        project_path.as_ref(),
-                        Compression::Deflate,
-                        DeflateOption::Other(9),
-                        exclude_vpm,
-                        ctx,
-                    )
-                    .await?;
-                }
-                _ => {
-                    warn!("unknown backup format: {backup_format}, using zip-fast");
-
-                    backup_path = Path::new(&backup_dir)
-                        .join(&backup_name)
-                        .with_added_extension("zip");
-                    remove_on_drop = RemoveOnDrop::new(&backup_path);
-                    create_backup_zip(
-                        &backup_path,
-                        project_path.as_ref(),
-                        Compression::Deflate,
-                        DeflateOption::Other(1),
-                        exclude_vpm,
-                        ctx,
-                    )
-                    .await?;
-                }
-            };
-
-            remove_on_drop.forget();
-
-            log::info!("backup finished in {:?}", timer.elapsed());
             Ok(TauriCreateBackupResult {
                 backup_path: backup_path.to_string_lossy().into_owned(),
             })

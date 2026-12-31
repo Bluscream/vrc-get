@@ -325,9 +325,9 @@ export type TauriCreateBackupProgress = {
 	total: number,
 	proceed: number,
 	last_proceed: string,
-	written_bytes?: number,
-	total_bytes?: number,
-	bytes_per_sec?: number,
+	written_bytes: number,
+	total_bytes: number,
+	bytes_per_sec: number,
 };
 
 export type TauriCreateBackupResult = {

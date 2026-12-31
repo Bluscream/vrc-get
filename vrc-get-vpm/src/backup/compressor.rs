@@ -7,63 +7,20 @@
  * file, You can obtain one at http://mozilla.org.
  */
 
-use crate::commands::AsyncCommandContext;
-use crate::utils::{FileSystemTree, format_bytes};
+use super::{BackupProgress, FileSystemTree, format_bytes};
+use crate::io;
+use crate::utils::MapResultExt;
 use async_zip::base::write::ZipFileWriter;
 use async_zip::{Compression, DeflateOption, ZipEntryBuilder};
-use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::fs::File;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::compat::Compat;
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
-pub struct TauriCreateBackupProgress {
-    total: usize,
-    proceed: usize,
-    last_proceed: String,
-    #[serde(default)]
-    written_bytes: u64,
-    #[serde(default)]
-    total_bytes: u64,
-    #[serde(default)]
-    bytes_per_sec: u64,
-}
-
-#[derive(Debug)]
-pub enum CompressError {
-    Io(std::io::Error),
-    Zip(async_zip::error::ZipError),
-    TaskJoin(tokio::task::JoinError),
-    Semaphore(tokio::sync::AcquireError),
-}
-
-impl From<std::io::Error> for CompressError {
-    fn from(value: std::io::Error) -> Self {
-        CompressError::Io(value)
-    }
-}
-
-impl From<async_zip::error::ZipError> for CompressError {
-    fn from(value: async_zip::error::ZipError) -> Self {
-        CompressError::Zip(value)
-    }
-}
-
-impl From<tokio::task::JoinError> for CompressError {
-    fn from(value: tokio::task::JoinError) -> Self {
-        CompressError::TaskJoin(value)
-    }
-}
-
-impl From<tokio::sync::AcquireError> for CompressError {
-    fn from(value: tokio::sync::AcquireError) -> Self {
-        CompressError::Semaphore(value)
-    }
-}
+pub(super) type OnProgress = Arc<dyn Fn(BackupProgress) + Send + Sync>;
 
 struct CompressedData {
     bytes: Vec<u8>,
@@ -95,7 +52,7 @@ struct WriteState {
     next_write_idx: usize,
     pending: BTreeMap<usize, (String, Option<CompressedData>)>,
     rx: tokio::sync::mpsc::UnboundedReceiver<WriteMessage>,
-    ctx: AsyncCommandContext<TauriCreateBackupProgress>,
+    on_progress: OnProgress,
     total_files: usize,
     proceed: Arc<AtomicUsize>,
     total_bytes: u64,
@@ -106,35 +63,7 @@ struct WriteState {
 }
 
 impl WriteState {
-    fn new(
-        zip: ZipFileWriter<Compat<File>>,
-        compression: Compression,
-        deflate_option: DeflateOption,
-        rx: tokio::sync::mpsc::UnboundedReceiver<WriteMessage>,
-        ctx: AsyncCommandContext<TauriCreateBackupProgress>,
-        total_files: usize,
-        proceed: Arc<AtomicUsize>,
-        total_bytes: u64,
-    ) -> Self {
-        Self {
-            zip: Some(zip),
-            compression,
-            deflate_option,
-            next_write_idx: 0,
-            pending: BTreeMap::new(),
-            rx,
-            ctx,
-            total_files,
-            proceed,
-            total_bytes,
-            written_uncompressed: 0,
-            written_compressed: 0,
-            start_time: std::time::Instant::now(),
-            last_emit: std::time::Instant::now(),
-        }
-    }
-
-    async fn run(mut self) -> Result<(), CompressError> {
+    async fn run(mut self) -> Result<(), io::Error> {
         while let Some(msg) = self.rx.recv().await {
             self.submit(msg.index, msg.relative_path, msg.data).await?;
         }
@@ -168,7 +97,7 @@ impl WriteState {
             )
         };
 
-        let _ = self.ctx.emit(TauriCreateBackupProgress {
+        (self.on_progress)(BackupProgress {
             total: self.total_files,
             proceed: current_proceed,
             last_proceed,
@@ -183,7 +112,7 @@ impl WriteState {
         idx: usize,
         relative_path: String,
         data: Option<CompressedData>,
-    ) -> Result<(), CompressError> {
+    ) -> Result<(), io::Error> {
         self.pending.insert(idx, (relative_path, data));
 
         while let Some((name, entry_data)) = self.pending.remove(&self.next_write_idx) {
@@ -192,7 +121,9 @@ impl WriteState {
                     None => {
                         let entry = ZipEntryBuilder::new(name.into(), self.compression)
                             .deflate_option(self.deflate_option);
-                        zip.write_entry_whole(entry.build(), b"").await?;
+                        zip.write_entry_whole(entry.build(), b"")
+                            .await
+                            .err_mapped()?;
                     }
                     Some(cd) => {
                         let bytes_len = cd.bytes.len() as u64;
@@ -202,7 +133,8 @@ impl WriteState {
                             .crc32(cd.crc32)
                             .uncompressed_size(cd.uncompressed_size);
                         zip.write_entry_whole_precompressed(entry.build(), &cd.bytes)
-                            .await?;
+                            .await
+                            .err_mapped()?;
 
                         self.written_uncompressed += uncompressed_size;
                         self.written_compressed += bytes_len;
@@ -219,10 +151,10 @@ impl WriteState {
         Ok(())
     }
 
-    async fn finish(&mut self) -> Result<(), CompressError> {
+    async fn finish(&mut self) -> Result<(), io::Error> {
         self.emit_writing_progress();
         if let Some(zip) = self.zip.take() {
-            zip.close().await?;
+            zip.close().await.err_mapped()?;
         }
         self.written_uncompressed = self.total_bytes;
         self.emit_writing_progress();
@@ -230,25 +162,27 @@ impl WriteState {
     }
 }
 
-pub(crate) async fn parallel_compress_zip(
+/// Compresses the files in `tree` to `destination`, following `first_entry` that is already in memory.
+pub(super) async fn parallel_compress_zip(
+    first_entry: (&str, &[u8]),
     tree: FileSystemTree,
-    destination: PathBuf,
+    destination: &Path,
     compression: Compression,
     deflate_option: DeflateOption,
-    ctx: AsyncCommandContext<TauriCreateBackupProgress>,
-) -> Result<(), CompressError> {
+    on_progress: OnProgress,
+) -> Result<(), io::Error> {
     let total = tree.count_all();
 
     let mut total_bytes: u64 = 0;
     for entry in tree.recursive() {
-        if !entry.is_dir() {
-            if let Ok(meta) = tokio::fs::metadata(entry.absolute_path()).await {
-                total_bytes += meta.len();
-            }
+        if !entry.is_dir()
+            && let Ok(meta) = tokio::fs::metadata(entry.absolute_path()).await
+        {
+            total_bytes += meta.len();
         }
     }
 
-    let _ = ctx.emit(TauriCreateBackupProgress {
+    on_progress(BackupProgress {
         total,
         proceed: 0,
         last_proceed: "Collecting files".to_string(),
@@ -257,8 +191,16 @@ pub(crate) async fn parallel_compress_zip(
         bytes_per_sec: 0,
     });
 
-    let file = File::create_new(&destination).await?;
-    let writer = ZipFileWriter::with_tokio(file);
+    let file = File::create_new(destination).await?;
+    let mut writer = ZipFileWriter::with_tokio(file);
+    let (name, data) = first_entry;
+    writer
+        .write_entry_whole(
+            ZipEntryBuilder::new(name.into(), compression).deflate_option(deflate_option),
+            data,
+        )
+        .await
+        .err_mapped()?;
 
     let proceed = Arc::new(AtomicUsize::new(0));
 
@@ -289,16 +231,22 @@ pub(crate) async fn parallel_compress_zip(
     let ram_semaphore = Arc::new(Semaphore::new(available_ram as usize));
 
     let (sender, rx) = tokio::sync::mpsc::unbounded_channel();
-    let write_state = WriteState::new(
-        writer,
+    let write_state = WriteState {
+        zip: Some(writer),
         compression,
         deflate_option,
+        next_write_idx: 0,
+        pending: BTreeMap::new(),
         rx,
-        ctx.clone(),
-        total,
-        proceed.clone(),
+        on_progress: on_progress.clone(),
+        total_files: total,
+        proceed: proceed.clone(),
         total_bytes,
-    );
+        written_uncompressed: 0,
+        written_compressed: 0,
+        start_time: std::time::Instant::now(),
+        last_emit: std::time::Instant::now(),
+    };
 
     let merge_task = tokio::spawn(write_state.run());
 
@@ -309,7 +257,7 @@ pub(crate) async fn parallel_compress_zip(
             let relative_path = entry.relative_path().to_string();
             let _ = sender.send(WriteMessage::new(idx, relative_path.clone(), None));
             let p = proceed.fetch_add(1, Ordering::Relaxed) + 1;
-            let _ = ctx.emit(TauriCreateBackupProgress {
+            on_progress(BackupProgress {
                 total,
                 proceed: p,
                 last_proceed: relative_path,
@@ -329,17 +277,22 @@ pub(crate) async fn parallel_compress_zip(
                 .saturating_add(1)
                 .min(available_ram);
 
-            let thread_permit = thread_semaphore.clone().acquire_owned().await?;
+            let thread_permit = thread_semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(io::Error::other)?;
             let mut ram_permit = ram_semaphore
                 .clone()
                 .acquire_many_owned(ram_permit_size)
-                .await?;
+                .await
+                .map_err(io::Error::other)?;
 
             let sender = sender.clone();
-            let ctx = ctx.clone();
+            let on_progress = on_progress.clone();
             let proceed = proceed.clone();
 
-            let handle: tokio::task::JoinHandle<Result<(), CompressError>> =
+            let handle: tokio::task::JoinHandle<Result<(), io::Error>> =
                 tokio::task::spawn(async move {
                     let (compressed_bytes, crc32, uncompressed_size) = {
                         let raw_data = tokio::fs::read(&absolute_path).await?;
@@ -394,7 +347,7 @@ pub(crate) async fn parallel_compress_zip(
                     ));
 
                     let p = proceed.fetch_add(1, Ordering::Relaxed) + 1;
-                    let _ = ctx.emit(TauriCreateBackupProgress {
+                    on_progress(BackupProgress {
                         total,
                         proceed: p,
                         last_proceed: relative_path,

@@ -9,6 +9,10 @@
 
 //! Backup archives of projects, and the metadata embedded in them.
 
+mod compressor;
+mod create;
+mod project_files;
+
 use crate::io::{self, DefaultProjectIo};
 pub use crate::utils::ExtractProgress;
 use async_zip::base::read1::seek::ZipArchiveReader;
@@ -18,6 +22,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
+
+pub use create::{BackupFormat, BackupOptions, BackupProgress, UnknownBackupFormat, create_backup};
+pub use project_files::{FileSystemTree, collect_notable_project_files_tree};
 
 /// The name of the metadata file at the root of a backup archive.
 pub const BACKUP_METADATA_FILE_NAME: &str = "alcom.backup.json";
@@ -102,7 +109,33 @@ pub async fn read_backup_metadata(path: &Path) -> io::Result<Option<AlcomBackupM
         .ok())
 }
 
-/// Extracts a backup archive to `destination`.
+/// Whether the file name looks like a backup archive.
+pub fn is_backup_archive(path: &Path) -> bool {
+    // VCC and older versions of ALCOM could create other archives than zip
+    path.extension().is_some_and(|extension| {
+        ["zip", "tar", "gz"]
+            .iter()
+            .any(|x| extension.eq_ignore_ascii_case(x))
+    })
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < K {
+        format!("{bytes} B")
+    } else if b < K * K {
+        format!("{:.2} KB", b / K)
+    } else if b < K * K * K {
+        format!("{:.2} MB", b / (K * K))
+    } else {
+        format!("{:.2} GB", b / (K * K * K))
+    }
+}
+
+/// Extracts a backup archive to `destination`, which should be a new directory.
+///
+/// The metadata describes the archive, not the project, so it is not left in `destination`.
 pub async fn extract_backup(
     archive: &Path,
     destination: &Path,
@@ -114,5 +147,10 @@ pub async fn extract_backup(
         Path::new(""),
         on_progress,
     )
-    .await
+    .await?;
+
+    match tokio::fs::remove_file(destination.join(BACKUP_METADATA_FILE_NAME)).await {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
