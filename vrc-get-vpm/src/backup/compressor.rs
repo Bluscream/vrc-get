@@ -172,14 +172,9 @@ pub(super) async fn parallel_compress_zip(
 ) -> Result<(), io::Error> {
     let total = tree.count_all();
 
-    let mut total_bytes: u64 = 0;
-    for entry in tree.recursive() {
-        if !entry.is_dir()
-            && let Ok(meta) = tokio::fs::metadata(entry.absolute_path()).await
-        {
-            total_bytes += meta.len();
-        }
-    }
+    // From the listing of the directories. Asking for each file here took minutes on slow drives,
+    // without any progress shown.
+    let total_bytes = tree.total_size();
 
     on_progress(BackupProgress {
         total,
@@ -266,7 +261,7 @@ pub(super) async fn parallel_compress_zip(
         } else {
             let relative_path = entry.relative_path().to_string();
             let absolute_path = entry.absolute_path().to_path_buf();
-            let file_size = tokio::fs::metadata(&absolute_path).await?.len();
+            let file_size = entry.size();
 
             // Permit size is calculated as the number of 10-byte chunks, plus 1 for the remainder.
             // Since memory usage limiting is a soft limit, if the file size exceeds
@@ -370,4 +365,49 @@ pub(super) async fn parallel_compress_zip(
     merge_task.await??;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::collect_notable_project_files_tree;
+    use std::sync::Mutex;
+
+    // The total size must be known without accessing the files one by one,
+    // which left the progress dialog without any progress for minutes.
+    #[tokio::test]
+    async fn reports_progress_before_accessing_any_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Project");
+        std::fs::create_dir_all(project.join("Assets/Nested")).unwrap();
+        std::fs::write(project.join("Assets/a.txt"), "12345").unwrap();
+        std::fs::write(project.join("Assets/Nested/b.txt"), "1234567").unwrap();
+        let tree = collect_notable_project_files_tree(project.clone(), false, true)
+            .await
+            .unwrap();
+        // From now on, every access to a file fails.
+        std::fs::remove_dir_all(&project).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_clone = events.clone();
+        let result = parallel_compress_zip(
+            ("metadata.json", b"{}"),
+            tree,
+            std::fs::File::create_new(temp.path().join("backup.zip"))
+                .unwrap()
+                .into(),
+            Compression::Deflate,
+            DeflateOption::Other(1),
+            Arc::new(move |progress| events_clone.lock().unwrap().push(progress)),
+        )
+        .await;
+
+        assert!(result.is_err(), "the files are gone");
+        let events = events.lock().unwrap();
+        let first = events.first().expect("no progress reported");
+        assert_eq!((first.proceed, first.total), (0, 4));
+        assert_eq!(first.total_bytes, 12);
+        // The directories are reported without waiting for files as well.
+        assert!(events.iter().any(|progress| progress.proceed > 0));
+    }
 }

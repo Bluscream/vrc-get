@@ -12,6 +12,8 @@ use crate::UnityProject;
 use crate::io::{self, DefaultProjectIo};
 use futures::future::try_join_all;
 use log::warn;
+use std::ffi::OsString;
+use std::fs::FileType;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -20,17 +22,20 @@ use tokio::sync::Semaphore;
 pub struct FileSystemTree {
     relative_path: String,
     absolute_path: PathBuf,
+    // the size when the directory was listed, so it may be outdated. 0 for directories
+    size: u64,
     children: Vec<FileSystemTree>,
     // relative paths of the entries of this directory we cannot process
     skipped: Vec<String>,
 }
 
 impl FileSystemTree {
-    fn new_file(relative_path: String, absolute_path: PathBuf) -> Self {
+    fn new_file(relative_path: String, absolute_path: PathBuf, size: u64) -> Self {
         assert!(!relative_path.is_empty() && !relative_path.ends_with('/'));
         Self {
             relative_path,
             absolute_path,
+            size,
             children: Vec::new(),
             skipped: Vec::new(),
         }
@@ -46,6 +51,7 @@ impl FileSystemTree {
         Self {
             relative_path,
             absolute_path,
+            size: 0,
             children,
             skipped,
         }
@@ -61,6 +67,16 @@ impl FileSystemTree {
 
     pub fn absolute_path(&self) -> &Path {
         &self.absolute_path
+    }
+
+    /// The size of the file when the tree was collected.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The total size of all files in the tree.
+    pub fn total_size(&self) -> u64 {
+        self.recursive().map(Self::size).sum()
     }
 
     pub fn recursive(&self) -> FileSystemTreeRecursive<'_> {
@@ -124,6 +140,37 @@ impl<'a> Iterator for FileSystemTreeIter<'a> {
     }
 }
 
+struct ListedEntry {
+    name: OsString,
+    path: PathBuf,
+    file_type: FileType,
+    size: u64,
+}
+
+/// Lists the directory with everything we need to know about the entries.
+///
+/// This is a single blocking call instead of asynchronous calls for each entry, and on Windows the
+/// listing has all the information, so no file is accessed. Projects have thousands of files, and
+/// a slow drive or a low I/O priority makes every access slow.
+fn list_directory(path: &Path) -> io::Result<Vec<ListedEntry>> {
+    std::fs::read_dir(path)?
+        .map(|entry| {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            Ok(ListedEntry {
+                name: entry.file_name(),
+                path: entry.path(),
+                file_type,
+                size: if file_type.is_file() {
+                    entry.metadata()?.len()
+                } else {
+                    0
+                },
+            })
+        })
+        .collect()
+}
+
 pub async fn collect_notable_project_files_tree(
     path_buf: PathBuf,
     exclude_vpm: bool,
@@ -139,37 +186,38 @@ pub async fn collect_notable_project_files_tree(
     ) -> io::Result<FileSystemTree> {
         // we have semaphore to limit simultaneous file access.
         let semaphore_scope = semaphore.acquire().await.unwrap();
-        let mut read_dir = tokio::fs::read_dir(&absolute).await?;
+        let listed = tokio::task::spawn_blocking({
+            let absolute = absolute.clone();
+            move || list_directory(&absolute)
+        })
+        .await??;
 
         // relative, entry, is_dir
         let mut entries = Vec::new();
         let mut skipped = Vec::new();
 
-        while let Some(entry) = read_dir.next_entry().await? {
-            let Ok(file_name) = entry.file_name().into_string() else {
+        for entry in listed {
+            let Ok(file_name) = entry.name.clone().into_string() else {
                 // non-utf8 file name
-                warn!("skipping non-utf8 file name: {}", entry.path().display());
+                warn!("skipping non-utf8 file name: {}", entry.path.display());
                 if !(backup && relative.starts_with_ascii_ignore("library")) {
-                    let name = entry.file_name();
-                    skipped.push(format!("{relative}{}", name.to_string_lossy()));
+                    skipped.push(format!("{relative}{}", entry.name.to_string_lossy()));
                 }
                 continue;
             };
             log::trace!("process: {relative}{file_name}");
 
-            let file_type = entry.file_type().await?;
-
-            if file_type.is_symlink() {
+            if entry.file_type.is_symlink() {
                 // skip symlink
                 // TODO: further handling
-                warn!("skipping symlink: {}", entry.path().display());
+                warn!("skipping symlink: {}", entry.path.display());
                 if !is_generated(&relative, &file_name, backup) {
                     skipped.push(format!("{relative}{file_name}"));
                 }
                 continue;
             }
 
-            let (new_relative, is_dir) = if entry.file_type().await?.is_dir() {
+            let (new_relative, is_dir) = if entry.file_type.is_dir() {
                 let lower_name = file_name.to_ascii_lowercase();
                 if relative.is_empty() {
                     match lower_name.as_str() {
@@ -248,16 +296,10 @@ pub async fn collect_notable_project_files_tree(
                 let semaphore = semaphore.clone();
                 async move {
                     if is_dir {
-                        read_dir_to_tree(
-                            relative,
-                            entry.path(),
-                            excluded_packages,
-                            backup,
-                            semaphore,
-                        )
-                        .await
+                        read_dir_to_tree(relative, entry.path, excluded_packages, backup, semaphore)
+                            .await
                     } else {
-                        Ok(FileSystemTree::new_file(relative, entry.path()))
+                        Ok(FileSystemTree::new_file(relative, entry.path, entry.size))
                     }
                 }
             }
