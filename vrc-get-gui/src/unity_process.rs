@@ -170,6 +170,46 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn closes_and_kills_only_unity_of_the_project() {
+        use std::process::{Child, Command};
+
+        let temporary_directory = tempfile::tempdir().unwrap();
+        let unity = temporary_directory.path().join("Unity");
+        std::fs::copy("/bin/sleep", &unity).unwrap();
+        let open_project = |name: &str| -> (PathBuf, Child) {
+            let project_path = temporary_directory.path().join(name);
+            std::fs::create_dir(&project_path).unwrap();
+            let child = Command::new(&unity)
+                .arg("60")
+                .current_dir(&project_path)
+                .spawn()
+                .unwrap();
+            (project_path, child)
+        };
+        let (closed_project, mut closed) = open_project("Closed");
+        let (killed_project, mut killed) = open_project("Killed");
+        let (_, mut other) = open_project("Other");
+
+        let quit =
+            with_unity_processes_for_project(&closed_project, crate::os::request_process_quit);
+        let kill = with_unity_processes_for_project(&killed_project, Process::kill);
+        let none = with_unity_processes_for_project(temporary_directory.path(), Process::kill);
+        let other_running = other.try_wait().unwrap().is_none();
+        // Clean up before the assertions so that no process is left if they fail.
+        let _ = other.kill();
+        other.wait().unwrap();
+
+        assert_eq!(quit, [true]);
+        assert_eq!(kill, [true]);
+        assert!(none.is_empty());
+        assert!(other_running);
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(closed.wait().unwrap().signal(), Some(nix::libc::SIGTERM));
+        assert_eq!(killed.wait().unwrap().signal(), Some(nix::libc::SIGKILL));
+    }
+
+    #[test]
     #[cfg(windows)]
     fn matches_verbatim_disk_paths() {
         assert!(paths_match(
