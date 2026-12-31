@@ -7,43 +7,39 @@
  * file, You can obtain one at http://mozilla.org.
  */
 
+use super::ResultExt;
 use clap::{Parser, Subcommand};
+use indexmap::IndexMap;
 use reqwest::Url;
 use vrc_get_vpm::environment::{AddRepositoryErr, Settings, add_remote_repo};
 use vrc_get_vpm::io::DefaultEnvironmentIo;
 
-pub const VRC_GET_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/vrc-get/vrc-get/master/repositories.alcomrepositories";
-pub const VPM_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/kurotu/vpm-catalog/master/repositories.txt";
+// Keep in sync with vrc-get-gui/lib/catalog.ts
+const CATALOG_URLS: [&str; 2] = [
+    "https://raw.githubusercontent.com/kurotu/vpm-catalog/master/repositories.txt",
+    "https://raw.githubusercontent.com/vrc-get/vrc-get/master/repositories.alcomrepositories",
+];
 
 /// List or add remote VPM package catalog repositories from global catalog feeds
 #[derive(Subcommand)]
 pub enum Catalog {
     List(List),
+    #[command(visible_alias = "install")]
     Add(Add),
-    Install(Add),
 }
 
-impl Catalog {
-    pub async fn run(self) {
-        match self {
-            Catalog::List(cmd) => cmd.run().await,
-            Catalog::Add(cmd) => cmd.run().await,
-            Catalog::Install(cmd) => cmd.run().await,
-        }
-    }
-}
+multi_command!(Catalog is List, Add);
 
 /// List all available catalog repositories
 #[derive(Parser)]
+#[command(author, version)]
 pub struct List {}
 
 impl List {
     pub async fn run(self) {
-        let repo_urls = fetch_catalog_urls().await;
-        println!("Found {} catalog repositories:", repo_urls.len());
-        for url in &repo_urls {
+        let repositories = fetch_catalog(&online_client()).await;
+        println!("Found {} catalog repositories:", repositories.len());
+        for url in repositories {
             println!("- {url}");
         }
     }
@@ -51,6 +47,7 @@ impl List {
 
 /// Add / install a catalog repository into user environment by URL or search query
 #[derive(Parser)]
+#[command(author, version)]
 pub struct Add {
     /// URL or name search query for the repository feed
     #[arg()]
@@ -59,107 +56,101 @@ pub struct Add {
 
 impl Add {
     pub async fn run(self) {
-        let client = reqwest::Client::new();
+        let client = online_client();
         let io = DefaultEnvironmentIo::new_default();
-        let mut settings = match Settings::load(&io).await {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("Error loading settings: {err}");
-                return;
-            }
-        };
+        let mut settings = Settings::load(&io).await.exit_context("loading settings");
 
-        let target_url = if self.query.starts_with("http://") || self.query.starts_with("https://")
-        {
-            match Url::parse(&self.query) {
-                Ok(u) => u,
-                Err(err) => {
-                    eprintln!("Invalid URL: {err}");
-                    return;
-                }
-            }
+        let url = if self.query.starts_with("http://") || self.query.starts_with("https://") {
+            self.query
         } else {
-            let catalog_urls = fetch_catalog_urls().await;
-            let q = self.query.to_lowercase();
-            let matched = catalog_urls
+            let query = self.query.to_lowercase();
+            fetch_catalog(&client)
+                .await
                 .into_iter()
-                .find(|url| url.to_lowercase().contains(&q));
-
-            match matched {
-                Some(u) => match Url::parse(&u) {
-                    Ok(parsed) => parsed,
-                    Err(err) => {
-                        eprintln!("Invalid matched catalog URL ({u}): {err}");
-                        return;
-                    }
-                },
-                None => {
-                    eprintln!("No catalog repository matching '{}' found.", self.query);
-                    return;
-                }
-            }
+                .find(|url| url.to_lowercase().contains(&query))
+                .unwrap_or_else(|| {
+                    exit_with!("no catalog repository matching '{}' found", self.query)
+                })
         };
+        let url = Url::parse(&url).exit_context("parsing the repository url");
 
-        println!("Adding repository feed from {}...", target_url);
-
+        println!("Adding repository feed from {url}...");
         match add_remote_repo(
             &mut settings,
-            target_url.clone(),
+            url.clone(),
             None,
-            indexmap::IndexMap::new(),
+            IndexMap::new(),
             &io,
             &client,
         )
         .await
         {
-            Ok(_) => {
-                if let Err(err) = settings.save(&io).await {
-                    eprintln!("Failed to save settings: {err}");
-                } else {
-                    println!("Successfully added repository feed: {}", target_url);
-                }
+            Ok(()) => {
+                settings.save(&io).await.exit_context("saving settings");
+                println!("Successfully added repository feed: {url}");
             }
-            Err(AddRepositoryErr::AlreadyAdded) => {
-                println!("Repository is already added: {}", target_url);
-            }
-            Err(err) => {
-                eprintln!("Failed to add repository: {err}");
-            }
+            Err(AddRepositoryErr::AlreadyAdded) => println!("Repository is already added: {url}"),
+            Err(e) => exit_with!("error adding repository: {e}"),
         }
     }
 }
 
-async fn fetch_catalog_urls() -> Vec<String> {
-    let client = reqwest::Client::new();
-    let mut repo_urls = Vec::new();
+fn online_client() -> reqwest::Client {
+    crate::create_client(false).unwrap_or_else(|| exit_with!("offline mode"))
+}
 
-    if let Ok(res) = client.get(VPM_CATALOG_URL).send().await {
-        if res.status().is_success() {
-            if let Ok(text) = res.text().await {
-                for line in text.lines() {
-                    let line = line.trim();
-                    if !line.is_empty() && !line.starts_with('#') {
-                        repo_urls.push(line.to_string());
-                    }
-                }
-            }
-        }
+/// Fetches the catalog feeds. A feed that is not available is skipped with a warning.
+async fn fetch_catalog(client: &reqwest::Client) -> Vec<String> {
+    async fn fetch(client: &reqwest::Client, url: &str) -> reqwest::Result<String> {
+        let response = client.get(url).send().await?;
+        response.error_for_status()?.text().await
     }
 
-    if let Ok(res) = client.get(VRC_GET_CATALOG_URL).send().await {
-        if res.status().is_success() {
-            if let Ok(text) = res.text().await {
-                for line in text.lines() {
-                    let line = line.trim();
-                    if !line.is_empty() && !line.starts_with('#') {
-                        if !repo_urls.iter().any(|u| u.eq_ignore_ascii_case(line)) {
-                            repo_urls.push(line.to_string());
-                        }
-                    }
-                }
-            }
+    let mut feeds = Vec::new();
+    for url in CATALOG_URLS {
+        match fetch(client, url).await {
+            Ok(feed) => feeds.push(feed),
+            Err(e) => eprintln!("warning: cannot fetch the catalog feed: {e}"),
         }
     }
+    if feeds.is_empty() {
+        exit_with!("no catalog feed is available");
+    }
+    merge_feeds(&feeds)
+}
 
-    repo_urls
+/// Lists the urls in the feeds, one per line with `#` comments, without duplicates.
+fn merge_feeds(feeds: &[String]) -> Vec<String> {
+    let mut urls = Vec::<String>::new();
+    for line in feeds.iter().flat_map(|feed| feed.lines()).map(str::trim) {
+        if !line.is_empty()
+            && !line.starts_with('#')
+            && !urls.iter().any(|url| url.eq_ignore_ascii_case(line))
+        {
+            urls.push(line.to_string());
+        }
+    }
+    urls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_feeds_without_comments_and_duplicates() {
+        let feeds = [
+            "# comment\nhttps://a.example/index.json\r\n\nhttps://B.example/vpm.json\n".to_string(),
+            "https://b.example/vpm.json\n  https://c.example/  \n#https://disabled.example/"
+                .to_string(),
+        ];
+        assert_eq!(
+            merge_feeds(&feeds),
+            [
+                "https://a.example/index.json",
+                "https://B.example/vpm.json",
+                "https://c.example/"
+            ]
+        );
+    }
 }
